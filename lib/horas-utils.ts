@@ -203,3 +203,172 @@ export function ordenarFichajes(
       return copia.sort((a, b) => new Date(b.hora_registro).getTime() - new Date(a.hora_registro).getTime());
   }
 }
+
+
+export interface TramoTurno {
+  entradaHora: string;
+  salidaHora: string | null;
+  sucursal: string;
+  minutos: number;
+  duracionFormateada: string;
+  enCurso: boolean;
+}
+
+export interface JornadaDiariaColaborador {
+  fechaISO: string;
+  fechaLegible: string;
+  empleadoId: string;
+  nombre: string;
+  email: string;
+  sucursal: string;
+  totalMinutos: number;
+  horasFormateadas: string;
+  tramos: TramoTurno[];
+  incompleta: boolean;
+}
+
+export function calcularDetalleDiarioColaboradores(fichajes: FichajeRaw[]): JornadaDiariaColaborador[] {
+  const ordenados = [...fichajes].sort(
+    (a, b) => new Date(a.hora_registro).getTime() - new Date(b.hora_registro).getTime()
+  );
+
+  // Agrupar por empleado y construir sus tramos cronológicos, asignando cada tramo al día ART de su entrada
+  const porEmpleado = new Map<string, {
+    nombre: string;
+    email: string;
+    sucursalDefault: string;
+    entradaPendiente: { fecha: Date; fechaISO: string; horaStr: string; sucursal: string } | null;
+    jornadas: Map<string, JornadaDiariaColaborador>;
+  }>();
+
+  const asegurarJornada = (
+    empId: string,
+    empData: { nombre: string; email: string; sucursalDefault: string; jornadas: Map<string, JornadaDiariaColaborador> },
+    fechaISO: string,
+    sucursal: string
+  ) => {
+    if (!empData.jornadas.has(fechaISO)) {
+      const [y, m, d] = fechaISO.split('-');
+      empData.jornadas.set(fechaISO, {
+        fechaISO,
+        fechaLegible: `${d}/${m}/${y}`,
+        empleadoId: empId,
+        nombre: empData.nombre,
+        email: empData.email,
+        sucursal,
+        totalMinutos: 0,
+        horasFormateadas: '0h 00m',
+        tramos: [],
+        incompleta: false,
+      });
+    }
+    return empData.jornadas.get(fechaISO)!;
+  };
+
+  for (const f of ordenados) {
+    const empId = f.empleado_id;
+    if (!empId) continue;
+
+    if (!porEmpleado.has(empId)) {
+      porEmpleado.set(empId, {
+        nombre: f.empleados?.nombre || 'Desconocido',
+        email: f.empleados?.email || '',
+        sucursalDefault: f.sucursales?.nombre || f.empleados?.sucursales?.nombre || 'Sin sucursal',
+        entradaPendiente: null,
+        jornadas: new Map(),
+      });
+    }
+
+    const empData = porEmpleado.get(empId)!;
+    const tipo = String(f.tipo).toLowerCase();
+    const fecha = new Date(f.hora_registro);
+    const fechaISO = formatearFechaArgentinaISO(f.hora_registro);
+    const horaStr = fecha.toLocaleTimeString('es-AR', {
+      timeZone: TZ_ARGENTINA,
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const sucursalMarca = f.sucursales?.nombre || empData.sucursalDefault;
+
+    if (tipo === 'entrada') {
+      // Si había una entrada previa sin cerrar, registrarla como abierta antes de abrir la nueva
+      if (empData.entradaPendiente) {
+        const prev = empData.entradaPendiente;
+        const jPrev = asegurarJornada(empId, empData, prev.fechaISO, prev.sucursal);
+        jPrev.tramos.push({
+          entradaHora: prev.horaStr,
+          salidaHora: null,
+          sucursal: prev.sucursal,
+          minutos: 0,
+          duracionFormateada: 'Sin salida',
+          enCurso: false,
+        });
+        jPrev.incompleta = true;
+      }
+      empData.entradaPendiente = { fecha, fechaISO, horaStr, sucursal: sucursalMarca };
+    } else if (tipo === 'salida') {
+      if (empData.entradaPendiente) {
+        const prev = empData.entradaPendiente;
+        const diffMin = Math.max(0, (fecha.getTime() - prev.fecha.getTime()) / 60000);
+        const valido = diffMin <= 18 * 60;
+        const minutosTramo = valido ? Math.round(diffMin) : 0;
+        const j = asegurarJornada(empId, empData, prev.fechaISO, prev.sucursal);
+        j.tramos.push({
+          entradaHora: prev.horaStr,
+          salidaHora: horaStr,
+          sucursal: prev.sucursal,
+          minutos: minutosTramo,
+          duracionFormateada: valido ? formatearDuracion(minutosTramo) : 'Excede 18h',
+          enCurso: false,
+        });
+        j.totalMinutos += minutosTramo;
+        j.horasFormateadas = formatearDuracion(j.totalMinutos);
+        if (!valido) j.incompleta = true;
+        empData.entradaPendiente = null;
+      } else {
+        // Salida huérfana sin entrada previa en el rango
+        const j = asegurarJornada(empId, empData, fechaISO, sucursalMarca);
+        j.tramos.push({
+          entradaHora: '—',
+          salidaHora: horaStr,
+          sucursal: sucursalMarca,
+          minutos: 0,
+          duracionFormateada: 'Sin entrada',
+          enCurso: false,
+        });
+        j.incompleta = true;
+      }
+    }
+  }
+
+  // Si quedó una entrada abierta al final
+  for (const [empId, empData] of porEmpleado.entries()) {
+    if (empData.entradaPendiente) {
+      const prev = empData.entradaPendiente;
+      const horasAbierto = (Date.now() - prev.fecha.getTime()) / 3600000;
+      const enCurso = horasAbierto <= 16;
+      const minActuales = enCurso ? Math.max(0, Math.round((Date.now() - prev.fecha.getTime()) / 60000)) : 0;
+      const j = asegurarJornada(empId, empData, prev.fechaISO, prev.sucursal);
+      j.tramos.push({
+        entradaHora: prev.horaStr,
+        salidaHora: null,
+        sucursal: prev.sucursal,
+        minutos: minActuales,
+        duracionFormateada: enCurso ? `En turno (${formatearDuracion(minActuales)})` : 'Sin salida (+16h)',
+        enCurso,
+      });
+      if (!enCurso) j.incompleta = true;
+    }
+  }
+
+  const todas: JornadaDiariaColaborador[] = [];
+  for (const empData of porEmpleado.values()) {
+    for (const j of empData.jornadas.values()) {
+      todas.push(j);
+    }
+  }
+
+  return todas.sort(
+    (a, b) => b.fechaISO.localeCompare(a.fechaISO) || a.nombre.localeCompare(b.nombre, 'es')
+  );
+}

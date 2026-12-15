@@ -151,6 +151,12 @@ export default function PanelAdministrativo() {
           </div>
 
           <div className="flex items-center gap-2.5 print:hidden">
+            <Link
+              href="/operador"
+              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+            >
+              Monitor En Vivo
+            </Link>
             <AyudaYDemoButtons />
             <button
               onClick={() => cargarDatos()}

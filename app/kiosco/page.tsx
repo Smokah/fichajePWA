@@ -142,12 +142,7 @@ function KioscoContenido() {
             <p className="font-mono text-lg font-semibold tabular-nums">{reloj || '--:--:--'}</p>
             <p className="text-[11px] text-slate-400">Hora Argentina</p>
           </div>
-          <Link
-            href="/"
-            className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-900"
-          >
-            Portal Colaborador
-          </Link>
+
         </div>
       </header>
 
@@ -240,20 +235,6 @@ function KioscoContenido() {
 
       <footer className="mx-auto flex w-full max-w-2xl items-center justify-between border-t border-slate-800/80 pt-4 text-[11px] text-slate-500">
         <span>AccesoMóvil Kiosk · Emisión bajo demanda</span>
-        {keyActiva && (
-          <button
-            type="button"
-            onClick={() => {
-              window.localStorage.removeItem(STORAGE_KIOSK_KEY);
-              setKeyActiva('');
-              setKioskKey('');
-              limpiarQrActivo();
-            }}
-            className="underline hover:text-slate-300"
-          >
-            Cambiar clave de terminal
-          </button>
-        )}
       </footer>
     </main>
   );

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   crearSucursalAdmin,
   editarSucursalAdmin,
+  eliminarSucursalAdmin,
   generarCodigoSucursalAdmin,
   resetearPasskeyEmpleado,
   editarEmpleadoAdmin,
@@ -104,6 +105,28 @@ export function SucursalesEmpleadosTab({
         onRefresh();
       } catch (e) {
         alert(e instanceof Error ? e.message : 'Error actualizando sucursal');
+      }
+    });
+  };
+
+  const handleEliminarSucursal = (suc: any) => {
+    if (sucursales.length <= 1) {
+      alert('Debe existir al menos una sucursal en el sistema.');
+      return;
+    }
+    if (
+      !confirm(
+        `¿Eliminar la sucursal "${suc.nombre}"? Se quitará su referencia en empleados/fichajes asignados a ella.`
+      )
+    ) {
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await eliminarSucursalAdmin(credenciales, Number(suc.id));
+        onRefresh();
+      } catch (e) {
+        alert(e instanceof Error ? e.message : 'Error eliminando sucursal');
       }
     });
   };
@@ -293,6 +316,14 @@ export function SucursalesEmpleadosTab({
                           className="text-[11px] text-slate-500 underline hover:text-slate-800"
                         >
                           Rotar clave
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEliminarSucursal(s)}
+                          disabled={isPending || sucursales.length <= 1}
+                          className="text-[11px] text-rose-700 underline hover:text-rose-900 disabled:opacity-40"
+                        >
+                          Eliminar
                         </button>
                       </td>
                     </tr>

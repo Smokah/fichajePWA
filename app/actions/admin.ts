@@ -335,6 +335,28 @@ export async function editarSucursalAdmin(
   return { success: true };
 }
 
+export async function eliminarSucursalAdmin(
+  credenciales: { identificador: string; pin: string },
+  sucursalId: number
+) {
+  await verificarAutorizacion(credenciales, true);
+  const cleanId = Number(sucursalId);
+  if (!cleanId) throw new Error('Sucursal inválida.');
+
+  const supabase = getSupabaseAdmin();
+  const { count: totalSucursales } = await supabase
+    .from('sucursales')
+    .select('id', { count: 'exact', head: true });
+
+  if ((totalSucursales ?? 0) <= 1) {
+    throw new Error('Debe quedar al menos una sucursal registrada en el sistema.');
+  }
+
+  const { error } = await supabase.from('sucursales').delete().eq('id', cleanId);
+  if (error) throw new Error('No se pudo eliminar la sucursal: ' + error.message);
+  return { success: true };
+}
+
 export async function generarCodigoSucursalAdmin(
   credenciales: { identificador: string; pin: string },
   sucursalId: number,

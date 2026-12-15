@@ -121,7 +121,7 @@ create table if not exists public.usuarios_admin (
   nombre text not null,
   email text not null unique,
   pin_hash text not null,
-  rol text not null default 'operador' check (rol in ('superadmin', 'administrativo', 'supervisor')),
+  rol text not null default 'administrativo' check (rol in ('superadmin', 'administrativo', 'supervisor')),
   sucursal_id integer references public.sucursales(id) on delete set null,
   activo boolean not null default true,
   created_at timestamptz not null default now()

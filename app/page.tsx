@@ -154,6 +154,9 @@ function TerminalContenido() {
       setEstado(
         `Se volcaron ${sincronizadasCount} marcación(es) tomadas sin internet a la base de datos.`
       );
+      if (perfil?.empleadoId) {
+        cargarSugerencia(perfil.empleadoId);
+      }
     }
   }, []);
 
@@ -282,7 +285,8 @@ function TerminalContenido() {
             prep.sucursalId,
             response,
             prep.challengeId,
-            tipoAEnviar
+            tipoAEnviar,
+            prep.qrToken
           );
 
           if (res.success) {

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import Link from 'next/link';
 import QRCode from 'qrcode';
 import { emitirQrDinamicoKiosco, verificarEstadoQrKiosco } from '../actions/kiosco';
 
@@ -55,7 +54,7 @@ function KioscoContenido() {
 
   // Solo carga la clave guardada o por URL (?key=...), sin auto-generar en bucle
   useEffect(() => {
-    const paramKey = searchParams.get('key');
+    const paramKey = searchParams.get('k') || searchParams.get('key');
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KIOSK_KEY) : '';
     const inicial = (paramKey || saved || '').trim();
     if (inicial) {

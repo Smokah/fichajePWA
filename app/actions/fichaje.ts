@@ -287,24 +287,21 @@ export async function iniciarFichajeConQR(empleadoId: string, qrRaw: string) {
   }
 
   const nowIso = new Date().toISOString();
-  const { data: qrConsumido, error: qrError } = await supabase
+  const tokenNormalizado = extractedToken.toLowerCase();
+  const { data: qrValido, error: qrError } = await supabase
     .from('qr_tokens_dinamicos')
-    .update({
-      consumed_at: nowIso,
-      consumed_by: empleado.id,
-    })
-    .eq('token', extractedToken.toLowerCase())
+    .select('id, sucursal_id, sucursales(id, nombre)')
+    .eq('token', tokenNormalizado)
     .is('consumed_at', null)
     .gt('expires_at', nowIso)
-    .select('id, sucursal_id, sucursales(id, nombre)')
     .maybeSingle();
 
-  if (qrError || !qrConsumido) {
+  if (qrError || !qrValido) {
     throw new Error('Código QR vencido o ya utilizado. Escaneá el nuevo código en pantalla.');
   }
 
-  const sucursalObj = qrConsumido.sucursales as any;
-  const sucursalId = qrConsumido.sucursal_id;
+  const sucursalObj = qrValido.sucursales as any;
+  const sucursalId = qrValido.sucursal_id;
   const sucursalNombre = sucursalObj?.nombre || 'Sucursal';
 
   const { rpID } = getWebAuthnConfig();
@@ -326,6 +323,7 @@ export async function iniciarFichajeConQR(empleadoId: string, qrRaw: string) {
     sucursalId,
     sucursalNombre,
     empleadoNombre: empleado.nombre,
+    qrToken: tokenNormalizado,
   };
 }
 
@@ -335,6 +333,7 @@ export async function confirmarFichajeConQR(
   response: unknown,
   challengeId: string,
   tipoFichaje: 'entrada' | 'salida',
+  qrToken?: string,
 ): Promise<ActionResult> {
   try {
     const empleado = await getEmpleadoById(empleadoId);
@@ -416,6 +415,27 @@ export async function confirmarFichajeConQR(
         return {
           success: false,
           error: `Repetiste la marca de ${tipoFinal.toUpperCase()}. Debe pasar al menos 60 segundos entre marcas iguales (esperá ${segundosFaltantes} s).`,
+        };
+      }
+    }
+
+    if (qrToken && /^[a-f0-9]{48}$/i.test(qrToken)) {
+      const { data: qrConsumido } = await supabase
+        .from('qr_tokens_dinamicos')
+        .update({
+          consumed_at: now.toISOString(),
+          consumed_by: empleado.id,
+        })
+        .eq('token', qrToken.toLowerCase())
+        .is('consumed_at', null)
+        .gt('expires_at', now.toISOString())
+        .select('id')
+        .maybeSingle();
+
+      if (!qrConsumido) {
+        return {
+          success: false,
+          error: 'El código QR venció o ya fue usado mientras confirmabas tu huella. Escaneá uno nuevo.',
         };
       }
     }
@@ -584,20 +604,33 @@ export async function sincronizarMarcaOfflineQR(payload: {
     }
 
     const nowIso = new Date().toISOString();
-    const { data: qrConsumido } = await supabase
+    const tokenNorm = extractedToken.toLowerCase();
+
+    // Buscar el token emitido originalmente por el kiosco (puede haber vencido por TTL de 60s mientras estuvo sin red)
+    const { data: qrRow } = await supabase
       .from('qr_tokens_dinamicos')
-      .update({
-        consumed_at: nowIso,
-        consumed_by: empleado.id,
-      })
-      .eq('token', extractedToken.toLowerCase())
-      .is('consumed_at', null)
-      .gt('expires_at', nowIso)
-      .select('id, sucursal_id, sucursales(nombre)')
+      .select('id, sucursal_id, consumed_at, consumed_by, sucursales(nombre)')
+      .eq('token', tokenNorm)
       .maybeSingle();
 
-    const sucursalId = qrConsumido?.sucursal_id ?? empleado.sucursal_id;
-    const sucursalNombre = (qrConsumido?.sucursales as any)?.nombre || (empleado.sucursales as any)?.nombre || 'Sucursal';
+    if (!qrRow) {
+      return { success: false, mensaje: 'El código QR escaneado sin conexión no pertenece a ninguna terminal válida.' };
+    }
+
+    if (qrRow.consumed_at && qrRow.consumed_by !== empleado.id) {
+      return { success: false, mensaje: 'Ese código QR ya fue utilizado por otro colaborador.' };
+    }
+
+    if (!qrRow.consumed_at) {
+      await supabase
+        .from('qr_tokens_dinamicos')
+        .update({ consumed_at: nowIso, consumed_by: empleado.id })
+        .eq('id', qrRow.id)
+        .is('consumed_at', null);
+    }
+
+    const sucursalId = qrRow.sucursal_id ?? empleado.sucursal_id;
+    const sucursalNombre = (qrRow.sucursales as any)?.nombre || (empleado.sucursales as any)?.nombre || 'Sucursal';
 
     if (!sucursalId) {
       return { success: false, mensaje: 'No se pudo determinar la sucursal del fichaje offline.' };

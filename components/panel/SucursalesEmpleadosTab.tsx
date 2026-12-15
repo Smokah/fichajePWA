@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import Link from 'next/link';
 import {
   crearSucursalAdmin,
@@ -29,6 +29,12 @@ export function SucursalesEmpleadosTab({
   const [nuevaSucursal, setNuevaSucursal] = useState('');
   const [codigoSeguridadSucursal, setCodigoSeguridadSucursal] = useState('');
   const [sucursalCodigo, setSucursalCodigo] = useState<number>(sucursales[0]?.id || 1);
+
+  useEffect(() => {
+    if (sucursales.length > 0 && !sucursales.some((s) => Number(s.id) === Number(sucursalCodigo))) {
+      setSucursalCodigo(Number(sucursales[0].id));
+    }
+  }, [sucursales, sucursalCodigo]);
   const [maxUsosCodigo, setMaxUsosCodigo] = useState<number>(10);
   const [diasValidezCodigo, setDiasValidezCodigo] = useState<number>(7);
   const [codigoGenerado, setCodigoGenerado] = useState('');

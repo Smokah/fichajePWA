@@ -74,7 +74,7 @@ export async function obtenerDatosAdministrativos(
     .from('fichajes')
     .select('id, tipo, hora_registro, empleado_id, sucursal_id, sucursales(nombre), empleados(nombre, email, sucursal_id, sucursales(nombre))')
     .order('hora_registro', { ascending: false })
-    .limit(1000);
+    .limit(10000);
 
   // Límites exactos en horario de Argentina (UTC-3)
   if (filtros?.fechaDesde) {
@@ -147,11 +147,19 @@ export async function editarEmpleadoAdmin(
     .eq('id', empleadoId);
 
   if (error && /column.*telefono.*does not exist/i.test(error.message)) {
-    const retry = await supabase
+    const retryCel = await supabase
       .from('empleados')
-      .update({ nombre, email, sucursal_id: sucursalId })
+      .update({ nombre, email, celular: telefonoLimpio, sucursal_id: sucursalId })
       .eq('id', empleadoId);
-    error = retry.error;
+    if (retryCel.error && /column.*celular.*does not exist/i.test(retryCel.error.message)) {
+      const retryPlain = await supabase
+        .from('empleados')
+        .update({ nombre, email, sucursal_id: sucursalId })
+        .eq('id', empleadoId);
+      error = retryPlain.error;
+    } else {
+      error = retryCel.error;
+    }
   }
 
   if (error) {

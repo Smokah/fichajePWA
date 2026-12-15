@@ -88,7 +88,7 @@ export async function obtenerDatosAdministrativos(
     supabase.from('sucursales').select('id, nombre, kiosk_key').order('id', { ascending: true }),
     supabase
       .from('empleados')
-      .select('id, nombre, email, sucursal_id, sucursales(nombre), credenciales_biometricas(id)')
+      .select('*, sucursales(nombre), credenciales_biometricas(id)')
       .order('nombre', { ascending: true }),
     queryFichajes,
     session.rol === 'superadmin'
@@ -302,6 +302,37 @@ export async function crearSucursalAdmin(
 
   if (error) throw new Error(error.message);
   return { success: true, sucursal: creada, autorizadoPor: session.email };
+}
+
+export async function editarSucursalAdmin(
+  credenciales: { identificador: string; pin: string },
+  sucursalId: number,
+  nombre: string
+) {
+  await verificarAutorizacion(credenciales);
+  const cleanId = Number(sucursalId);
+  if (!cleanId) throw new Error('Sucursal inválida.');
+  const cleanName = normalizeName(nombre);
+
+  const supabase = getSupabaseAdmin();
+
+  const { data: existentes } = await supabase.from('sucursales').select('id, nombre');
+  const duplicada = (existentes ?? []).some(
+    (s: any) =>
+      Number(s.id) !== cleanId &&
+      String(s.nombre || '').trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicada) {
+    throw new Error('Ya existe otra sucursal registrada con ese nombre.');
+  }
+
+  const { error } = await supabase
+    .from('sucursales')
+    .update({ nombre: cleanName })
+    .eq('id', cleanId);
+
+  if (error) throw new Error('No se pudo actualizar la sucursal: ' + error.message);
+  return { success: true };
 }
 
 export async function generarCodigoSucursalAdmin(

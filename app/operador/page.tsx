@@ -9,9 +9,34 @@ import {
 import type { AdminSession } from '../actions/admin';
 
 
-function buildWhatsAppUrl(telefono: string | null, nombre: string, sucursal: string): string | null {
-  if (!telefono) return null;
-  let digits = telefono.replace(/\D+/g, '');
+const STORAGE_WA_PLANTILLA_KEY = 'accesomovil_wa_plantilla_v1';
+const PLANTILLA_WA_DEFAULT =
+  'Hola {nombre}, te contacto desde Operación ({sucursal}) por disponibilidad en el turno.';
+
+function renderPlantillaWhatsApp(
+  plantilla: string,
+  colab: EstadoColaboradorOnline
+): string {
+  const situacionTexto =
+    colab.situacion === 'EN_TURNO'
+      ? 'En turno'
+      : colab.situacion === 'SALIO_O_DESCANSO'
+      ? 'En descanso / Salió'
+      : 'Sin ingreso hoy';
+
+  return (plantilla || PLANTILLA_WA_DEFAULT)
+    .replace(/\{nombre\}/gi, colab.nombre)
+    .replace(/\{sucursal\}/gi, colab.sucursalActual)
+    .replace(/\{situacion\}/gi, situacionTexto)
+    .replace(/\{hora\}/gi, colab.ultimaMarcaHora || colab.horaEntradaActual || '');
+}
+
+function buildWhatsAppUrl(
+  colab: EstadoColaboradorOnline,
+  plantilla: string
+): string | null {
+  if (!colab.telefono) return null;
+  let digits = colab.telefono.replace(/\D+/g, '');
   if (!digits) return null;
   // Normalizar teléfonos móviles argentinos si vienen locales (ej. 381xxxxxxx o 15xxxxxxx)
   if (digits.length === 10) {
@@ -19,10 +44,8 @@ function buildWhatsAppUrl(telefono: string | null, nombre: string, sucursal: str
   } else if (digits.startsWith('54') && !digits.startsWith('549') && digits.length >= 12) {
     digits = `549${digits.slice(2)}`;
   }
-  const texto = encodeURIComponent(
-    `Hola ${nombre}, te contacto desde Operación (${sucursal}) por disponibilidad en el turno.`
-  );
-  return `https://wa.me/${digits}?text=${texto}`;
+  const mensaje = renderPlantillaWhatsApp(plantilla, colab);
+  return `https://wa.me/${digits}?text=${encodeURIComponent(mensaje)}`;
 }
 
 export default function PanelOperadorEnVivo() {
@@ -39,6 +62,28 @@ export default function PanelOperadorEnVivo() {
   const [filtroSucursal, setFiltroSucursal] = useState('TODAS');
   const [busqueda, setBusqueda] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [plantillaWa, setPlantillaWa] = useState(PLANTILLA_WA_DEFAULT);
+  const [editandoPlantillaWa, setEditandoPlantillaWa] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_WA_PLANTILLA_KEY);
+      if (saved && saved.trim()) {
+        setPlantillaWa(saved);
+      }
+    } catch {
+      // ignorar
+    }
+  }, []);
+
+  const actualizarPlantillaWa = (valor: string) => {
+    setPlantillaWa(valor);
+    try {
+      window.localStorage.setItem(STORAGE_WA_PLANTILLA_KEY, valor);
+    } catch {
+      // ignorar
+    }
+  };
 
   const [isPending, startTransition] = useTransition();
 
@@ -345,6 +390,61 @@ export default function PanelOperadorEnVivo() {
             </select>
           </div>
 
+          {/* Personalización del mensaje predefinido de WhatsApp */}
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-slate-600">
+                <span className="font-semibold text-slate-800">Mensaje predefinido WhatsApp:</span>{' '}
+                {!editandoPlantillaWa && (
+                  <span className="italic text-slate-500">"{plantillaWa}"</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {editandoPlantillaWa && (
+                  <button
+                    type="button"
+                    onClick={() => actualizarPlantillaWa(PLANTILLA_WA_DEFAULT)}
+                    className="text-[11px] font-medium text-slate-500 underline hover:text-slate-800"
+                  >
+                    Restaurar original
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setEditandoPlantillaWa((prev) => !prev)}
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  {editandoPlantillaWa ? 'Listo' : 'Personalizar mensaje'}
+                </button>
+              </div>
+            </div>
+
+            {editandoPlantillaWa && (
+              <div className="space-y-1.5 pt-1">
+                <textarea
+                  rows={2}
+                  value={plantillaWa}
+                  onChange={(e) => actualizarPlantillaWa(e.target.value)}
+                  placeholder="Escribí el mensaje para WhatsApp..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                />
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                  <span>Variables disponibles (clic para insertar):</span>
+                  {['{nombre}', '{sucursal}', '{situacion}', '{hora}'].map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => actualizarPlantillaWa(`${plantillaWa} ${tag}`.trim())}
+                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Tabla ejecutiva de disponibilidad */}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -412,7 +512,7 @@ export default function PanelOperadorEnVivo() {
                       </td>
                       <td className="py-3.5 px-3 text-right">
                         {(() => {
-                          const waHref = buildWhatsAppUrl(c.telefono, c.nombre, c.sucursalActual);
+                          const waHref = buildWhatsAppUrl(c, plantillaWa);
                           if (!waHref) {
                             return <span className="text-[11px] text-slate-400">Sin número</span>;
                           }

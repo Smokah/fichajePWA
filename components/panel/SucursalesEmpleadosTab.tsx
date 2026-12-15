@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import {
   crearSucursalAdmin,
+  editarSucursalAdmin,
   generarCodigoSucursalAdmin,
   resetearPasskeyEmpleado,
   editarEmpleadoAdmin,
@@ -30,6 +31,10 @@ export function SucursalesEmpleadosTab({
   const [maxUsosCodigo, setMaxUsosCodigo] = useState<number>(10);
   const [diasValidezCodigo, setDiasValidezCodigo] = useState<number>(7);
   const [codigoGenerado, setCodigoGenerado] = useState('');
+
+  // Edición inline de sucursal
+  const [editSucursalRowId, setEditSucursalRowId] = useState<number | null>(null);
+  const [editSucursalRowNombre, setEditSucursalRowNombre] = useState('');
 
   // Edición inline de empleado
   const [editId, setEditId] = useState<string | null>(null);
@@ -77,6 +82,28 @@ export function SucursalesEmpleadosTab({
         onRefresh();
       } catch (e) {
         alert(e instanceof Error ? e.message : 'Error generando código');
+      }
+    });
+  };
+
+  const abrirEdicionSucursal = (suc: any) => {
+    setEditSucursalRowId(Number(suc.id));
+    setEditSucursalRowNombre(suc.nombre || '');
+  };
+
+  const guardarEdicionSucursal = () => {
+    if (!editSucursalRowId) return;
+    if (!editSucursalRowNombre.trim()) {
+      alert('Ingresá un nombre válido para la sucursal.');
+      return;
+    }
+    startTransition(async () => {
+      try {
+        await editarSucursalAdmin(credenciales, editSucursalRowId, editSucursalRowNombre);
+        setEditSucursalRowId(null);
+        onRefresh();
+      } catch (e) {
+        alert(e instanceof Error ? e.message : 'Error actualizando sucursal');
       }
     });
   };
@@ -203,29 +230,74 @@ export function SucursalesEmpleadosTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {sucursales.map((s) => (
-                  <tr key={s.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-2 font-semibold text-slate-900">{s.nombre}</td>
-                    <td className="py-3 px-2 font-mono text-slate-600 select-all">{s.kiosk_key || '-'}</td>
-                    <td className="py-3 px-2 text-right space-x-2">
-                      {s.kiosk_key && (
-                        <Link
-                          href={`/kiosco?k=${s.kiosk_key}`}
-                          target="_blank"
-                          className="inline-flex items-center rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                {sucursales.map((s) => {
+                  const editandoSuc = editSucursalRowId === Number(s.id);
+                  if (editandoSuc) {
+                    return (
+                      <tr key={s.id} className="bg-slate-50">
+                        <td className="py-2.5 px-2">
+                          <input
+                            type="text"
+                            value={editSucursalRowNombre}
+                            onChange={(e) => setEditSucursalRowNombre(e.target.value)}
+                            onKeyDown={(e) => e.key === 'Enter' && guardarEdicionSucursal()}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2 font-mono text-slate-500">{s.kiosk_key || '-'}</td>
+                        <td className="py-2.5 px-2 text-right space-x-2">
+                          <button
+                            type="button"
+                            onClick={guardarEdicionSucursal}
+                            disabled={isPending}
+                            className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            Guardar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditSucursalRowId(null)}
+                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                          >
+                            Cancelar
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  }
+
+                  return (
+                    <tr key={s.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-2 font-semibold text-slate-900">{s.nombre}</td>
+                      <td className="py-3 px-2 font-mono text-slate-600 select-all">{s.kiosk_key || '-'}</td>
+                      <td className="py-3 px-2 text-right space-x-2.5">
+                        {s.kiosk_key && (
+                          <Link
+                            href={`/kiosco?k=${s.kiosk_key}`}
+                            target="_blank"
+                            className="inline-flex items-center rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                          >
+                            Abrir Pantalla QR ↗
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => abrirEdicionSucursal(s)}
+                          className="text-[11px] font-medium text-slate-700 underline hover:text-slate-950"
                         >
-                          Abrir Pantalla QR ↗
-                        </Link>
-                      )}
-                      <button
-                        onClick={() => handleRotarKioskKey(s)}
-                        className="text-[11px] text-slate-500 underline hover:text-slate-800"
-                      >
-                        Rotar clave
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRotarKioskKey(s)}
+                          className="text-[11px] text-slate-500 underline hover:text-slate-800"
+                        >
+                          Rotar clave
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

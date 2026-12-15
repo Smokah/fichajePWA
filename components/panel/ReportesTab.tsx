@@ -1,7 +1,14 @@
 "use client";
 
-import { useMemo } from 'react';
-import { calcularEstadisticasEmpleados, formatearDuracion, type FichajeRaw } from '@/lib/horas-utils';
+import { useMemo, useState } from 'react';
+import {
+  calcularEstadisticasEmpleados,
+  formatearDuracion,
+  ordenarResumenEmpleados,
+  type CriterioOrdenResumen,
+  type FichajeRaw,
+  type ResumenEmpleado,
+} from '@/lib/horas-utils';
 
 const TZ_ARGENTINA = 'America/Argentina/Buenos_Aires';
 
@@ -12,7 +19,29 @@ interface ReportesTabProps {
 }
 
 export function ReportesTab({ fichajes, totalEmpleados, rangoFechas }: ReportesTabProps) {
-  const resumenEmpleados = useMemo(() => calcularEstadisticasEmpleados(fichajes), [fichajes]);
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroEstado, setFiltroEstado] = useState<'TODOS' | ResumenEmpleado['estadoActual']>('TODOS');
+  const [orden, setOrden] = useState<CriterioOrdenResumen>('horas_desc');
+
+  const resumenBase = useMemo(() => calcularEstadisticasEmpleados(fichajes), [fichajes]);
+
+  const resumenEmpleados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    const filtrados = resumenBase.filter((r) => {
+      if (filtroEstado !== 'TODOS' && r.estadoActual !== filtroEstado) return false;
+      if (q) {
+        if (
+          !r.nombre.toLowerCase().includes(q) &&
+          !r.email.toLowerCase().includes(q) &&
+          !r.sucursal.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+    return ordenarResumenEmpleados(filtrados, orden);
+  }, [resumenBase, busqueda, filtroEstado, orden]);
 
   const kpis = useMemo(() => {
     const totalMinutos = resumenEmpleados.reduce((acc, e) => acc + e.totalMinutos, 0);
@@ -39,8 +68,9 @@ export function ReportesTab({ fichajes, totalEmpleados, rangoFechas }: ReportesT
       r.totalMinutos,
       `"${r.estadoActual}"`,
     ]);
-    const bom = '\uFEFF';
-    const csvContent = bom + [headers.join(sep), ...rows.map((e) => e.join(sep))].join('\n');
+    const bom = '﻿';
+    const csvContent = bom + [headers.join(sep), ...rows.map((e) => e.join(sep))].join('
+');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -65,8 +95,9 @@ export function ReportesTab({ fichajes, totalEmpleados, rangoFechas }: ReportesT
         `"${dt.toLocaleTimeString('es-AR', { timeZone: TZ_ARGENTINA, hour: '2-digit', minute: '2-digit', second: '2-digit' })}"`,
       ];
     });
-    const bom = '\uFEFF';
-    const csvContent = bom + [headers.join(sep), ...rows.map((e) => e.join(sep))].join('\n');
+    const bom = '﻿';
+    const csvContent = bom + [headers.join(sep), ...rows.map((e) => e.join(sep))].join('
+');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -133,6 +164,37 @@ export function ReportesTab({ fichajes, totalEmpleados, rangoFechas }: ReportesT
               Imprimir / Guardar PDF
             </button>
           </div>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-3 print:hidden">
+          <input
+            type="text"
+            placeholder="Filtrar por nombre, correo o sucursal..."
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
+          />
+          <select
+            value={filtroEstado}
+            onChange={(e) => setFiltroEstado(e.target.value as 'TODOS' | ResumenEmpleado['estadoActual'])}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white text-slate-800 focus:border-slate-900 focus:outline-none"
+          >
+            <option value="TODOS">Todos los estados</option>
+            <option value="En turno">En turno</option>
+            <option value="Fuera de turno">Fuera de turno</option>
+            <option value="Incompleto">Jornada abierta / Incompleto</option>
+          </select>
+          <select
+            value={orden}
+            onChange={(e) => setOrden(e.target.value as CriterioOrdenResumen)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white text-slate-800 focus:border-slate-900 focus:outline-none"
+          >
+            <option value="horas_desc">Orden: Mayor carga horaria</option>
+            <option value="horas_asc">Orden: Menor carga horaria</option>
+            <option value="estado_alerta">Orden: Alertas / Incompletos primero</option>
+            <option value="nombre_asc">Orden: Colaborador (A-Z)</option>
+            <option value="sucursal_asc">Orden: Sucursal (A-Z)</option>
+          </select>
         </div>
 
         <div className="overflow-x-auto">

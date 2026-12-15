@@ -26,10 +26,48 @@ export interface ResumenEmpleado {
   ultimoMovimiento: string;
 }
 
+export type CriterioOrdenResumen =
+  | 'horas_desc'
+  | 'horas_asc'
+  | 'nombre_asc'
+  | 'nombre_desc'
+  | 'sucursal_asc'
+  | 'estado_alerta';
+
+export type CriterioOrdenFichajes =
+  | 'fecha_desc'
+  | 'fecha_asc'
+  | 'empleado_asc'
+  | 'sucursal_asc'
+  | 'tipo_asc';
+
+const TZ_ARGENTINA = 'America/Argentina/Buenos_Aires';
+
 export function formatearDuracion(minutos: number): string {
   const h = Math.floor(minutos / 60);
   const m = Math.round(minutos % 60);
   return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+export function formatearFechaHoraArgentina(iso: string): string {
+  return new Date(iso).toLocaleString('es-AR', {
+    timeZone: TZ_ARGENTINA,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export function formatearFechaArgentinaISO(iso: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ_ARGENTINA,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(iso));
 }
 
 export function calcularEstadisticasEmpleados(fichajes: FichajeRaw[]): ResumenEmpleado[] {
@@ -108,4 +146,60 @@ export function calcularEstadisticasEmpleados(fichajes: FichajeRaw[]): ResumenEm
   }
 
   return resultado.sort((a, b) => b.totalMinutos - a.totalMinutos);
+}
+
+export function ordenarResumenEmpleados(
+  lista: ResumenEmpleado[],
+  criterio: CriterioOrdenResumen
+): ResumenEmpleado[] {
+  const copia = [...lista];
+  const pesoEstado = (e: ResumenEmpleado['estadoActual']) =>
+    e === 'Incompleto' ? 0 : e === 'En turno' ? 1 : 2;
+
+  switch (criterio) {
+    case 'horas_asc':
+      return copia.sort((a, b) => a.totalMinutos - b.totalMinutos);
+    case 'nombre_asc':
+      return copia.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+    case 'nombre_desc':
+      return copia.sort((a, b) => b.nombre.localeCompare(a.nombre, 'es'));
+    case 'sucursal_asc':
+      return copia.sort((a, b) => a.sucursal.localeCompare(b.sucursal, 'es') || b.totalMinutos - a.totalMinutos);
+    case 'estado_alerta':
+      return copia.sort((a, b) => pesoEstado(a.estadoActual) - pesoEstado(b.estadoActual) || b.totalMinutos - a.totalMinutos);
+    case 'horas_desc':
+    default:
+      return copia.sort((a, b) => b.totalMinutos - a.totalMinutos);
+  }
+}
+
+export function ordenarFichajes(
+  fichajes: FichajeRaw[],
+  criterio: CriterioOrdenFichajes
+): FichajeRaw[] {
+  const copia = [...fichajes];
+  switch (criterio) {
+    case 'fecha_asc':
+      return copia.sort((a, b) => new Date(a.hora_registro).getTime() - new Date(b.hora_registro).getTime());
+    case 'empleado_asc':
+      return copia.sort((a, b) =>
+        (a.empleados?.nombre || '').localeCompare(b.empleados?.nombre || '', 'es') ||
+        new Date(b.hora_registro).getTime() - new Date(a.hora_registro).getTime()
+      );
+    case 'sucursal_asc':
+      return copia.sort((a, b) =>
+        (a.sucursales?.nombre || a.empleados?.sucursales?.nombre || '').localeCompare(
+          b.sucursales?.nombre || b.empleados?.sucursales?.nombre || '',
+          'es'
+        ) || new Date(b.hora_registro).getTime() - new Date(a.hora_registro).getTime()
+      );
+    case 'tipo_asc':
+      return copia.sort((a, b) =>
+        String(a.tipo).localeCompare(String(b.tipo), 'es') ||
+        new Date(b.hora_registro).getTime() - new Date(a.hora_registro).getTime()
+      );
+    case 'fecha_desc':
+    default:
+      return copia.sort((a, b) => new Date(b.hora_registro).getTime() - new Date(a.hora_registro).getTime());
+  }
 }

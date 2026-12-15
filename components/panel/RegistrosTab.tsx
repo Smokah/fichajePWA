@@ -1,10 +1,14 @@
 "use client";
 
-import { useState, useTransition } from 'react';
+import { useMemo, useState, useTransition } from 'react';
 import { registrarFichajeManualAdmin } from '@/app/actions/admin';
-import type { FichajeRaw } from '@/lib/horas-utils';
-
-const TZ_ARGENTINA = 'America/Argentina/Buenos_Aires';
+import {
+  formatearFechaArgentinaISO,
+  formatearFechaHoraArgentina,
+  ordenarFichajes,
+  type CriterioOrdenFichajes,
+  type FichajeRaw,
+} from '@/lib/horas-utils';
 
 interface RegistrosTabProps {
   credenciales: { identificador: string; pin: string };
@@ -17,6 +21,12 @@ export function RegistrosTab({ credenciales, fichajes, empleados, onRefresh }: R
   const [empManual, setEmpManual] = useState('');
   const [tipoManual, setTipoManual] = useState<'entrada' | 'salida'>('salida');
   const [fechaManual, setFechaManual] = useState('');
+
+  const [busqueda, setBusqueda] = useState('');
+  const [filtroTipo, setFiltroTipo] = useState<'TODAS' | 'entrada' | 'salida'>('TODAS');
+  const [filtroEmpleadoId, setFiltroEmpleadoId] = useState('TODOS');
+  const [orden, setOrden] = useState<CriterioOrdenFichajes>('fecha_desc');
+
   const [isPending, startTransition] = useTransition();
 
   const handleFichajeManual = () => {
@@ -30,6 +40,52 @@ export function RegistrosTab({ credenciales, fichajes, empleados, onRefresh }: R
         alert(e instanceof Error ? e.message : 'Error cargando registro');
       }
     });
+  };
+
+  const fichajesFiltradosYOrdenados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    const filtrados = fichajes.filter((f) => {
+      if (filtroEmpleadoId !== 'TODOS' && f.empleado_id !== filtroEmpleadoId) return false;
+      if (filtroTipo !== 'TODAS' && String(f.tipo).toLowerCase() !== filtroTipo) return false;
+      if (q) {
+        const nombre = (f.empleados?.nombre || '').toLowerCase();
+        const email = (f.empleados?.email || '').toLowerCase();
+        const sede = (f.sucursales?.nombre || f.empleados?.sucursales?.nombre || '').toLowerCase();
+        const tipo = String(f.tipo).toLowerCase();
+        if (!nombre.includes(q) && !email.includes(q) && !sede.includes(q) && !tipo.includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+    return ordenarFichajes(filtrados, orden);
+  }, [fichajes, busqueda, filtroTipo, filtroEmpleadoId, orden]);
+
+  const exportarLogCSV = () => {
+    const sep = ';';
+    const headers = ['ID', 'Colaborador', 'Correo', 'Sucursal', 'Movimiento', 'Fecha (ART)', 'Hora (ART)'];
+    const rows = fichajesFiltradosYOrdenados.map((f) => {
+      const dt = new Date(f.hora_registro);
+      return [
+        f.id,
+        `"${f.empleados?.nombre || ''}"`,
+        `"${f.empleados?.email || ''}"`,
+        `"${f.sucursales?.nombre || f.empleados?.sucursales?.nombre || 'Sin sede'}"`,
+        `"${String(f.tipo).toUpperCase()}"`,
+        `"${formatearFechaArgentinaISO(f.hora_registro)}"`,
+        `"${dt.toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', second: '2-digit' })}"`,
+      ];
+    });
+    const bom = '﻿';
+    const csvContent = bom + [headers.join(sep), ...rows.map((e) => e.join(sep))].join('
+');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `log_marcas_${orden}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -77,7 +133,64 @@ export function RegistrosTab({ credenciales, fichajes, empleados, onRefresh }: R
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-        <h2 className="text-base font-semibold text-slate-900">Log de Auditoría ({fichajes.length})</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Log de Auditoría ({fichajesFiltradosYOrdenados.length} de {fichajes.length})
+            </h2>
+            <p className="text-xs text-slate-500">Filtrá por colaborador, tipo o sucursal y ordená las marcas</p>
+          </div>
+          <button
+            type="button"
+            onClick={exportarLogCSV}
+            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Exportar Vista (CSV)
+          </button>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-4">
+          <input
+            type="text"
+            placeholder="Buscar colaborador, correo o sede..."
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
+          />
+          <select
+            value={filtroEmpleadoId}
+            onChange={(e) => setFiltroEmpleadoId(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white text-slate-800 focus:border-slate-900 focus:outline-none"
+          >
+            <option value="TODOS">Todos los colaboradores</option>
+            {empleados.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.nombre}
+              </option>
+            ))}
+          </select>
+          <select
+            value={filtroTipo}
+            onChange={(e) => setFiltroTipo(e.target.value as 'TODAS' | 'entrada' | 'salida')}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white text-slate-800 focus:border-slate-900 focus:outline-none"
+          >
+            <option value="TODAS">Entradas y Salidas</option>
+            <option value="entrada">Solo Entradas</option>
+            <option value="salida">Solo Salidas</option>
+          </select>
+          <select
+            value={orden}
+            onChange={(e) => setOrden(e.target.value as CriterioOrdenFichajes)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white text-slate-800 focus:border-slate-900 focus:outline-none"
+          >
+            <option value="fecha_desc">Orden: Más recientes primero</option>
+            <option value="fecha_asc">Orden: Más antiguos primero</option>
+            <option value="empleado_asc">Orden: Colaborador (A-Z)</option>
+            <option value="sucursal_asc">Orden: Sucursal (A-Z)</option>
+            <option value="tipo_asc">Orden: Tipo de marca</option>
+          </select>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>
@@ -89,28 +202,21 @@ export function RegistrosTab({ credenciales, fichajes, empleados, onRefresh }: R
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {fichajes.length === 0 ? (
+              {fichajesFiltradosYOrdenados.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="py-8 text-center text-xs text-slate-400">
-                    No hay movimientos registrados en este rango.
+                    No hay movimientos que coincidan con el filtro aplicado.
                   </td>
                 </tr>
               ) : (
-                fichajes.map((f) => {
+                fichajesFiltradosYOrdenados.map((f) => {
                   const esEntrada = String(f.tipo).toLowerCase() === 'entrada';
-                  const fecha = new Date(f.hora_registro).toLocaleString('es-AR', {
-                    timeZone: TZ_ARGENTINA,
-                    day: '2-digit',
-                    month: '2-digit',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  });
                   return (
                     <tr key={f.id} className="hover:bg-slate-50/80">
                       <td className="py-3 px-3 font-medium text-slate-900">{f.empleados?.nombre || 'Desconocido'}</td>
-                      <td className="py-3 px-3 text-slate-600">{f.sucursales?.nombre || f.empleados?.sucursales?.nombre || 'Sin sede'}</td>
+                      <td className="py-3 px-3 text-slate-600">
+                        {f.sucursales?.nombre || f.empleados?.sucursales?.nombre || 'Sin sede'}
+                      </td>
                       <td className="py-3 px-3">
                         <span
                           className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium capitalize ${
@@ -122,7 +228,9 @@ export function RegistrosTab({ credenciales, fichajes, empleados, onRefresh }: R
                           {f.tipo}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono text-xs text-slate-600">{fecha}</td>
+                      <td className="py-3 px-3 text-right font-mono text-xs text-slate-600">
+                        {formatearFechaHoraArgentina(f.hora_registro)}
+                      </td>
                     </tr>
                   );
                 })

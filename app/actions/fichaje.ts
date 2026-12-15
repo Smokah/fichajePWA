@@ -376,8 +376,42 @@ export async function confirmarFichajeConQR(
       .eq('id', sucursalId)
       .maybeSingle();
 
-    const tipoFinal = tipoFichaje === 'salida' ? 'salida' : 'entrada';
+    if (tipoFichaje !== 'entrada' && tipoFichaje !== 'salida') {
+      return { success: false, error: 'Tipo de marcación inválido.' };
+    }
+    const tipoFinal = tipoFichaje;
     const now = new Date();
+
+    const { data: ultimaMarcaReciente } = await supabase
+      .from('fichajes')
+      .select('tipo, hora_registro')
+      .eq('empleado_id', empleado.id)
+      .order('hora_registro', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (ultimaMarcaReciente) {
+      const diffMs = now.getTime() - new Date(ultimaMarcaReciente.hora_registro).getTime();
+
+      // Anti-rebote general (mínimo 15 segundos entre cualquier marcación del mismo colaborador)
+      if (diffMs < 15_000) {
+        const faltan = Math.max(1, Math.ceil((15_000 - diffMs) / 1000));
+        return {
+          success: false,
+          error: `Marcación demasiado rápida. Esperá ${faltan} s antes de volver a fichar.`,
+        };
+      }
+
+      // Control de repetición del mismo movimiento (mínimo 60 segundos entre marcas iguales, ej. salida-salida)
+      if (String(ultimaMarcaReciente.tipo).toLowerCase() === tipoFinal && diffMs < 60_000) {
+        const segundosFaltantes = Math.max(1, Math.ceil((60_000 - diffMs) / 1000));
+        return {
+          success: false,
+          error: `Repetiste la marca de ${tipoFinal.toUpperCase()}. Debe pasar al menos 60 segundos entre marcas iguales (esperá ${segundosFaltantes} s).`,
+        };
+      }
+    }
+
     const { error: fichajeError } = await supabase.from('fichajes').insert({
       empleado_id: empleado.id,
       sucursal_id: sucursalId,
@@ -399,5 +433,107 @@ export async function confirmarFichajeConQR(
     };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'No se pudo registrar la asistencia.' };
+  }
+}
+
+
+export async function iniciarRecuperacionSesionColaborador(email: string) {
+  const empleado = await getEmpleadoByEmail(email);
+  const supabase = getSupabaseAdmin();
+
+  const { data: credentials, error } = await supabase
+    .from('credenciales_biometricas')
+    .select('credential_id')
+    .eq('empleado_id', empleado.id);
+
+  if (error || !credentials || credentials.length === 0) {
+    throw new Error('Este colaborador aún no vinculó un dispositivo. Realizá el alta única con código de sucursal.');
+  }
+
+  const { rpID } = getWebAuthnConfig();
+  const options = await generateAuthenticationOptions({
+    rpID,
+    userVerification: 'required',
+    allowCredentials: credentials.map((c) => ({ id: c.credential_id })),
+  });
+
+  const challengeId = await guardarChallenge({
+    empleadoId: empleado.id,
+    purpose: 'authentication',
+    challenge: options.challenge,
+  });
+
+  return {
+    options,
+    challengeId,
+    empleadoId: empleado.id,
+  };
+}
+
+export async function verificarRecuperacionSesionColaborador(
+  empleadoId: string,
+  response: unknown,
+  challengeId: string,
+) {
+  try {
+    const empleado = await getEmpleadoById(empleadoId);
+    const responseId = (response as { id?: unknown } | null)?.id;
+    if (typeof responseId !== 'string' || !responseId) {
+      throw new Error('Identificador biométrico inválido.');
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: credentialRow } = await supabase
+      .from('credenciales_biometricas')
+      .select('credential_id, public_key, counter')
+      .eq('credential_id', responseId)
+      .eq('empleado_id', empleado.id)
+      .maybeSingle();
+
+    if (!credentialRow) {
+      throw new Error('La huella o clave del dispositivo no corresponde a este colaborador.');
+    }
+
+    const pending = await consumirChallenge(challengeId, empleado.id, 'authentication');
+    const { rpID, origin } = getWebAuthnConfig();
+    const publicKeyBytes: number[] = JSON.parse(credentialRow.public_key);
+
+    const verification = await verifyAuthenticationResponse({
+      response: response as Parameters<typeof verifyAuthenticationResponse>[0]['response'],
+      expectedChallenge: pending.challenge,
+      expectedOrigin: origin,
+      expectedRPID: rpID,
+      requireUserVerification: true,
+      credential: {
+        id: credentialRow.credential_id,
+        publicKey: new Uint8Array(publicKeyBytes),
+        counter: Number(credentialRow.counter ?? 0),
+      },
+    });
+
+    if (!verification.verified) {
+      return { success: false as const, error: 'Verificación biométrica rechazada.' };
+    }
+
+    await supabase
+      .from('credenciales_biometricas')
+      .update({ counter: verification.authenticationInfo.newCounter })
+      .eq('credential_id', credentialRow.credential_id)
+      .eq('empleado_id', empleado.id);
+
+    return {
+      success: true as const,
+      perfil: {
+        empleadoId: empleado.id,
+        nombre: empleado.nombre,
+        email: empleado.email,
+        sucursal: (empleado.sucursales as any)?.nombre || 'Sede asignada',
+      },
+    };
+  } catch (error) {
+    return {
+      success: false as const,
+      error: error instanceof Error ? error.message : 'No se pudo iniciar sesión en este dispositivo.',
+    };
   }
 }

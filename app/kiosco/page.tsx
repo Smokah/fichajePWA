@@ -15,7 +15,8 @@ function KioscoContenido() {
   const [sucursalNombre, setSucursalNombre] = useState('');
   const [qrId, setQrId] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
-  const [segundosRestantes, setSegundosRestantes] = useState(60);
+  const [segundosRestantes, setSegundosRestantes] = useState(0);
+  const [generando, setGenerando] = useState(false);
   const [ultimoFichajeAviso, setUltimoFichajeAviso] = useState('');
   const [error, setError] = useState('');
   const [reloj, setReloj] = useState('');
@@ -23,6 +24,7 @@ function KioscoContenido() {
   const generarNuevoQR = useCallback(async (clave: string) => {
     try {
       setError('');
+      setGenerando(true);
       const res = await emitirQrDinamicoKiosco(clave);
       setKeyActiva(clave);
       setSucursalNombre(res.sucursalNombre);
@@ -38,28 +40,35 @@ function KioscoContenido() {
       });
       setQrDataUrl(url);
       window.localStorage.setItem(STORAGE_KIOSK_KEY, clave);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error conectando terminal de sucursal');
-      setKeyActiva('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error al generar el QR de sucursal.');
+    } finally {
+      setGenerando(false);
     }
   }, []);
 
-  // Inicializar con ?k=CLAVE de URL o localStorage
-  useEffect(() => {
-    const paramKey = searchParams.get('k');
-    const savedKey = window.localStorage.getItem(STORAGE_KIOSK_KEY);
-    const initial = paramKey || savedKey || '';
-    if (initial) {
-      setKioskKey(initial);
-      generarNuevoQR(initial);
-    }
-  }, [searchParams, generarNuevoQR]);
+  const limpiarQrActivo = useCallback(() => {
+    setQrId('');
+    setQrDataUrl('');
+    setSegundosRestantes(0);
+  }, []);
 
-  // Reloj en vivo
+  // Solo carga la clave guardada o por URL (?key=...), sin auto-generar en bucle
+  useEffect(() => {
+    const paramKey = searchParams.get('key');
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KIOSK_KEY) : '';
+    const inicial = (paramKey || saved || '').trim();
+    if (inicial) {
+      setKioskKey(inicial);
+      setKeyActiva(inicial);
+    }
+  }, [searchParams]);
+
   useEffect(() => {
     const tick = () => {
       setReloj(
         new Date().toLocaleTimeString('es-AR', {
+          timeZone: 'America/Argentina/Buenos_Aires',
           hour: '2-digit',
           minute: '2-digit',
           second: '2-digit',
@@ -67,163 +76,184 @@ function KioscoContenido() {
       );
     };
     tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
   }, []);
 
-  // Cuenta regresiva + Polling cada 2.5s para rotar inmediatamente si alguien ya escaneó el QR
+  // Cuenta regresiva del QR activo (1 minuto): al vencer vuelve al botón de generar
   useEffect(() => {
-    if (!keyActiva || !qrId) return;
+    if (!qrId || !qrDataUrl) return;
 
-    const countdownInterval = setInterval(() => {
+    const interval = setInterval(() => {
       setSegundosRestantes((prev) => {
         if (prev <= 1) {
-          generarNuevoQR(keyActiva);
-          return 60;
+          limpiarQrActivo();
+          return 0;
         }
         return prev - 1;
       });
     }, 1000);
 
-    const pollInterval = setInterval(async () => {
+    return () => clearInterval(interval);
+  }, [qrId, qrDataUrl, limpiarQrActivo]);
+
+  // Verifica si el QR de un solo uso ya fue consumido por un colaborador; al usarse vuelve al botón
+  useEffect(() => {
+    if (!qrId || !qrDataUrl) return;
+
+    const poll = setInterval(async () => {
       try {
-        const estado = await verificarEstadoQrKiosco(qrId);
-        if (estado.consumido) {
-          if (estado.empleadoNombre) {
-            setUltimoFichajeAviso(`Lectura confirmada: ${estado.empleadoNombre}`);
-            setTimeout(() => setUltimoFichajeAviso(''), 5000);
-          }
-          generarNuevoQR(keyActiva);
+        const status = await verificarEstadoQrKiosco(qrId);
+        if (status.consumido) {
+          const nombre = status.empleadoNombre || 'Colaborador';
+          const hora = new Date().toLocaleTimeString('es-AR', {
+            timeZone: 'America/Argentina/Buenos_Aires',
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setUltimoFichajeAviso(`QR utilizado por ${nombre} (${hora} hs). Generá un nuevo código para el próximo turno.`);
+          limpiarQrActivo();
         }
       } catch {
-        // ignorar fallo transitorio de red
+        // ignorar error transitorio de red
       }
-    }, 2500);
+    }, 2000);
 
-    return () => {
-      clearInterval(countdownInterval);
-      clearInterval(pollInterval);
-    };
-  }, [keyActiva, qrId, generarNuevoQR]);
-
-  if (!keyActiva) {
-    return (
-      <main className="flex min-h-screen flex-col justify-between bg-slate-900 px-5 py-6 text-white">
-        <header className="mx-auto flex w-full max-w-md items-center justify-between border-b border-slate-800 pb-4">
-          <Link href="/panel" className="text-xs font-medium text-slate-400 hover:text-white">
-            ← Volver a Administración
-          </Link>
-          <span className="text-xs font-semibold text-slate-500">Modo Kiosco</span>
-        </header>
-
-        <section className="mx-auto my-auto w-full max-w-md">
-          <div className="rounded-2xl border border-slate-800 bg-slate-950 p-7 shadow-xl space-y-5">
-            <div>
-              <h1 className="text-lg font-semibold text-white">Activar Pantalla de Sucursal</h1>
-              <p className="text-xs text-slate-400 mt-1">
-                Ingresá la clave de terminal de la sede (disponible en Panel Administrativo &gt; Personal y Sucursales).
-              </p>
-            </div>
-
-            <input
-              type="text"
-              placeholder="Clave de terminal (16 caracteres)"
-              value={kioskKey}
-              onChange={(e) => setKioskKey(e.target.value.trim())}
-              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-center font-mono text-sm text-white focus:border-white focus:outline-none"
-            />
-
-            <button
-              onClick={() => generarNuevoQR(kioskKey)}
-              className="w-full rounded-xl bg-white py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100"
-            >
-              Iniciar Terminal QR Dinámico
-            </button>
-
-            {error && (
-              <p className="rounded-xl border border-rose-800 bg-rose-950/60 px-3 py-2 text-center text-xs text-rose-200">
-                {error}
-              </p>
-            )}
-          </div>
-        </section>
-
-        <footer className="mx-auto w-full max-w-md text-center text-[11px] text-slate-600">
-          AccesoMóvil Enterprise · Terminal de Punto de Acceso
-        </footer>
-      </main>
-    );
-  }
+    return () => clearInterval(poll);
+  }, [qrId, qrDataUrl, limpiarQrActivo]);
 
   return (
-    <main className="flex min-h-screen flex-col justify-between bg-slate-950 px-6 py-8 text-white select-none">
-      {/* Top Bar */}
-      <header className="mx-auto flex w-full max-w-2xl items-center justify-between border-b border-slate-800 pb-5">
+    <main className="flex min-h-screen flex-col justify-between bg-slate-950 px-6 py-6 text-white">
+      <header className="mx-auto flex w-full max-w-2xl items-center justify-between border-b border-slate-800 pb-4">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-xs font-bold text-slate-950">
             AM
           </div>
           <div>
-            <p className="text-xs font-medium uppercase tracking-wider text-slate-400">Punto de Control</p>
-            <h1 className="text-lg font-semibold text-white">{sucursalNombre}</h1>
+            <p className="text-sm font-semibold">
+              {sucursalNombre ? `Kiosco · ${sucursalNombre}` : 'Modo Kiosco · Terminal de Sucursal'}
+            </p>
+            <p className="text-xs text-slate-400">QR de un solo uso · Duración máxima 60 segundos</p>
           </div>
         </div>
-        <div className="text-right">
-          <p className="font-mono text-2xl font-semibold tabular-nums text-white">{reloj}</p>
-          <button
-            onClick={() => {
-              window.localStorage.removeItem(STORAGE_KIOSK_KEY);
-              setKeyActiva('');
-            }}
-            className="text-[11px] text-slate-500 underline hover:text-slate-300"
+
+        <div className="flex items-center gap-4">
+          <div className="text-right">
+            <p className="font-mono text-lg font-semibold tabular-nums">{reloj || '--:--:--'}</p>
+            <p className="text-[11px] text-slate-400">Hora Argentina</p>
+          </div>
+          <Link
+            href="/"
+            className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-900"
           >
-            Cambiar sede
-          </button>
+            Portal Colaborador
+          </Link>
         </div>
       </header>
 
-      {/* Center QR Display */}
-      <section className="mx-auto my-auto flex flex-col items-center text-center space-y-6">
-        <div className="space-y-1">
-          <h2 className="text-xl font-semibold text-white">Escaneá para registrar asistencia</h2>
-          <p className="text-xs text-slate-400">
-            Código dinámico de un solo uso · Válido para personal de cualquier sucursal
-          </p>
-        </div>
-
-        <div className="relative rounded-3xl bg-white p-6 shadow-2xl">
-          {qrDataUrl ? (
-            <img src={qrDataUrl} alt="QR Dinámico de Sucursal" className="h-72 w-72 sm:h-80 sm:w-80" />
-          ) : (
-            <div className="flex h-72 w-72 items-center justify-center text-xs text-slate-400">
-              Generando código...
+      <section className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center justify-center py-6">
+        {!keyActiva ? (
+          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-7 space-y-5">
+            <div>
+              <h1 className="text-base font-semibold">Activar Terminal de Sucursal</h1>
+              <p className="text-xs text-slate-400 mt-1">
+                Ingresá la clave de kiosco configurada en el panel administrativo para esta sede.
+              </p>
             </div>
-          )}
-        </div>
 
-        {/* Barra de vigencia */}
-        <div className="w-72 space-y-2">
-          <div className="flex justify-between text-xs text-slate-400">
-            <span>Renovación automática</span>
-            <span className="font-mono font-semibold text-white">{segundosRestantes}s</span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className="h-full bg-emerald-500 transition-all duration-1000 ease-linear"
-              style={{ width: `${(segundosRestantes / 60) * 100}%` }}
+            <input
+              type="text"
+              placeholder="Clave de kiosco (ej: kiosk_suc1_...)"
+              value={kioskKey}
+              onChange={(e) => setKioskKey(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-white focus:border-white focus:outline-none"
             />
+
+            <button
+              type="button"
+              onClick={() => generarNuevoQR(kioskKey)}
+              disabled={generando}
+              className="w-full rounded-xl bg-white py-3 text-sm font-semibold text-slate-950 hover:bg-slate-200 disabled:opacity-50"
+            >
+              {generando ? 'Activando...' : 'Habilitar Kiosco y Generar Primer QR'}
+            </button>
+
+            {error && <p className="text-xs text-rose-400">{error}</p>}
           </div>
-        </div>
+        ) : qrDataUrl ? (
+          /* QR ACTIVO (1 solo uso, hasta 60 segundos) */
+          <div className="flex flex-col items-center space-y-5 text-center">
+            <div className="rounded-3xl bg-white p-5 shadow-2xl">
+              <img
+                src={qrDataUrl}
+                alt="Código QR dinámico de sucursal"
+                className="h-72 w-72 sm:h-80 sm:w-80 object-contain"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-base font-semibold text-white">
+                Escaneá este código para marcar asistencia
+              </p>
+              <p className="text-xs text-slate-400">
+                Válido por <span className="font-mono font-semibold text-amber-400">{segundosRestantes}s</span> · Se desactiva al usarse o al vencer
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={limpiarQrActivo}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Ocultar QR ahora
+            </button>
+          </div>
+        ) : (
+          /* ESTADO EN REPOSO: BOTÓN PARA GENERAR EL QR BAJO DEMANDA */
+          <div className="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900 p-8 text-center space-y-5">
+            <div className="space-y-1.5">
+              <p className="text-base font-semibold text-white">Código QR en espera</p>
+              <p className="text-xs text-slate-400">
+                Presioná el botón para emitir un código de 1 minuto cuando haya un colaborador listo para marcar.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => generarNuevoQR(keyActiva)}
+              disabled={generando}
+              className="w-full rounded-2xl bg-white px-6 py-4 text-base font-bold text-slate-950 shadow-lg transition hover:bg-slate-200 active:scale-[0.99] disabled:opacity-50"
+            >
+              {generando ? 'Generando QR...' : 'Generar Código QR (1 min)'}
+            </button>
+
+            {error && <p className="text-xs text-rose-400">{error}</p>}
+          </div>
+        )}
 
         {ultimoFichajeAviso && (
-          <div className="rounded-xl border border-emerald-700/60 bg-emerald-950/80 px-5 py-2.5 text-xs font-medium text-emerald-200">
+          <div className="mt-6 rounded-xl border border-emerald-500/30 bg-emerald-950/50 px-4 py-2.5 text-xs text-emerald-300">
             {ultimoFichajeAviso}
           </div>
         )}
       </section>
 
-      <footer className="mx-auto w-full max-w-2xl text-center text-xs text-slate-500">
-        Seguridad anti-suplantación activa · Cada código expira al ser escaneado
+      <footer className="mx-auto flex w-full max-w-2xl items-center justify-between border-t border-slate-800/80 pt-4 text-[11px] text-slate-500">
+        <span>AccesoMóvil Kiosk · Emisión bajo demanda</span>
+        {keyActiva && (
+          <button
+            type="button"
+            onClick={() => {
+              window.localStorage.removeItem(STORAGE_KIOSK_KEY);
+              setKeyActiva('');
+              setKioskKey('');
+              limpiarQrActivo();
+            }}
+            className="underline hover:text-slate-300"
+          >
+            Cambiar clave de terminal
+          </button>
+        )}
       </footer>
     </main>
   );

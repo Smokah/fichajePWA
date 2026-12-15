@@ -8,9 +8,11 @@ import {
   iniciarFichajeConQR,
   confirmarFichajeConQR,
   obtenerSugerenciaTurno,
+  iniciarRecuperacionSesionColaborador,
+  verificarRecuperacionSesionColaborador,
 } from './actions/fichaje';
 import { QrScanner } from '@/components/QrScanner';
-import { AyudaYDemoButtons } from '@/components/AyudaYDemo';
+import { AyudaColaboradorButton } from '@/components/AyudaColaborador';
 import { STORAGE_PERFIL_KEY } from './registro/page';
 
 interface PerfilVinculado {
@@ -27,6 +29,7 @@ function RelojEnVivo() {
     const actualizar = () => {
       setHoraActual(
         new Date().toLocaleTimeString('es-AR', {
+          timeZone: 'America/Argentina/Buenos_Aires',
           hour: '2-digit',
           minute: '2-digit',
           second: '2-digit',
@@ -43,7 +46,7 @@ function RelojEnVivo() {
       <p className="font-mono text-xl font-semibold tabular-nums text-slate-900">
         {horaActual || '--:--:--'}
       </p>
-      <p className="text-[11px] text-slate-400">Hora local</p>
+      <p className="text-[11px] text-slate-400">Hora Argentina</p>
     </div>
   );
 }
@@ -55,7 +58,10 @@ function TerminalContenido() {
   const [cargandoPerfil, setCargandoPerfil] = useState(true);
   const [escaneando, setEscaneando] = useState(false);
 
-  // Control explícito del empleado + sugerencia automática por detrás
+  // Estado para volver a iniciar sesión si cerró sesión sin querer
+  const [emailLogin, setEmailLogin] = useState('');
+
+  // Control de marcación (Entrada / Salida sugerida por el sistema)
   const [tipoSeleccionado, setTipoSeleccionado] = useState<'entrada' | 'salida'>('entrada');
   const [tipoSugerido, setTipoSugerido] = useState<'entrada' | 'salida'>('entrada');
   const [ultimaMarca, setUltimaMarca] = useState<{ tipo: string; hora: string; sucursal: string } | null>(null);
@@ -93,6 +99,47 @@ function TerminalContenido() {
     }
   }, [cargarSugerencia]);
 
+  const handleVolverAIniciarSesion = () => {
+    if (!emailLogin.trim()) {
+      setTipoEstado('err');
+      setEstado('Ingresá tu correo electrónico registrado.');
+      return;
+    }
+
+    startTransition(async () => {
+      try {
+        setTipoEstado('idle');
+        setEstado('Buscando cuenta de colaborador...');
+        const prep = await iniciarRecuperacionSesionColaborador(emailLogin);
+
+        setEstado('Confirmá tu huella o bloqueo en el teléfono...');
+        const authResponse = await startAuthentication({ optionsJSON: prep.options });
+
+        setEstado('Restaurando sesión...');
+        const res = await verificarRecuperacionSesionColaborador(
+          prep.empleadoId,
+          authResponse,
+          prep.challengeId
+        );
+
+        if (res.success) {
+          window.localStorage.setItem(STORAGE_PERFIL_KEY, JSON.stringify(res.perfil));
+          setPerfil(res.perfil);
+          setEmailLogin('');
+          setEstado('');
+          setTipoEstado('idle');
+          cargarSugerencia(res.perfil.empleadoId);
+        } else {
+          setTipoEstado('err');
+          setEstado(res.error);
+        }
+      } catch (error) {
+        setTipoEstado('err');
+        setEstado(error instanceof Error ? error.message : 'No se pudo iniciar sesión.');
+      }
+    });
+  };
+
   const procesarCodigoQR = useCallback(
     (qrLeido: string, perfilActual: PerfilVinculado) => {
       setEscaneando(false);
@@ -123,7 +170,6 @@ function TerminalContenido() {
             setEstado(
               `${res.tipo === 'entrada' ? 'Entrada' : 'Salida'} registrada en ${res.sucursal} a las ${res.hora} hs.`
             );
-            // Actualizar sugerencia para el próximo movimiento
             cargarSugerencia(perfilActual.empleadoId);
             if (searchParams.get('qr')) {
               router.replace('/');
@@ -151,6 +197,7 @@ function TerminalContenido() {
 
   return (
     <main className="flex min-h-screen flex-col justify-between bg-slate-50 px-5 py-6">
+      {/* Cabecera limpia exclusiva para el Colaborador */}
       <header className="mx-auto flex w-full max-w-md items-center justify-between border-b border-slate-200 pb-4">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold tracking-wider text-white">
@@ -158,67 +205,111 @@ function TerminalContenido() {
           </div>
           <span className="text-sm font-semibold tracking-tight text-slate-900">AccesoMóvil</span>
         </div>
-        <nav className="flex items-center gap-2.5 text-xs font-medium text-slate-600">
-          <AyudaYDemoButtons />
-          <span className="text-slate-300">|</span>
-          <Link href="/kiosco" className="hover:text-slate-900 transition-colors">
-            Kiosco
-          </Link>
-          <span className="text-slate-300">|</span>
-          <Link href="/panel" className="hover:text-slate-900 transition-colors">
-            Admin
-          </Link>
-        </nav>
+        <AyudaColaboradorButton />
       </header>
 
       <section className="mx-auto my-auto w-full max-w-md">
         <div className="rounded-2xl border border-slate-200/90 bg-white p-7 shadow-sm space-y-6">
           <div className="flex items-baseline justify-between border-b border-slate-100 pb-5">
             <div>
-              <h1 className="text-lg font-semibold text-slate-900">Control de Asistencia</h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {perfil ? perfil.nombre : 'Terminal móvil sin vincular'}
-              </p>
+              <h1 className="text-lg font-semibold text-slate-900">Marcación de Asistencia</h1>
+              <p className="text-xs text-slate-500 mt-0.5">Portal del Colaborador</p>
             </div>
             <RelojEnVivo />
           </div>
 
           {cargandoPerfil ? (
-            <p className="py-8 text-center text-xs text-slate-400">Verificando dispositivo...</p>
+            <p className="py-8 text-center text-xs text-slate-400">Verificando sesión...</p>
           ) : !perfil ? (
-            <div className="space-y-4 py-2">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 space-y-1.5">
-                <p className="font-semibold text-slate-900">Dispositivo aún no habilitado</p>
-                <p>
-                  Para fichar mediante código QR, primero debés vincular este teléfono por única vez con el código de tu sucursal.
-                </p>
+            /* PANTALLA CUANDO NO HAY SESIÓN INICIADA (Permite volver a entrar o darse de alta por 1ra vez) */
+            <div className="space-y-5">
+              <div className="space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">Iniciar Sesión</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Si ya vinculaste este teléfono anteriormente, ingresá tu correo y confirmá tu huella.
+                  </p>
+                </div>
+
+                <input
+                  type="email"
+                  autoComplete="email"
+                  placeholder="Tu correo electrónico registrado"
+                  value={emailLogin}
+                  onChange={(e) => setEmailLogin(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleVolverAIniciarSesion()}
+                  disabled={isPending}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                />
+
+                <button
+                  type="button"
+                  onClick={handleVolverAIniciarSesion}
+                  disabled={isPending}
+                  className="w-full rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {isPending ? 'Verificando...' : 'Ingresar con mi Huella'}
+                </button>
               </div>
-              <Link
-                href="/registro"
-                className="block w-full rounded-xl bg-slate-900 py-3.5 text-center text-sm font-semibold text-white shadow-sm hover:bg-slate-800"
-              >
-                Realizar Alta Única
-              </Link>
+
+              {estado && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`rounded-xl border px-4 py-3 text-xs font-medium ${
+                    tipoEstado === 'err'
+                      ? 'border-rose-200 bg-rose-50 text-rose-900'
+                      : 'border-slate-200 bg-slate-50 text-slate-700'
+                  }`}
+                >
+                  {estado}
+                </div>
+              )}
+
+              <div className="border-t border-slate-100 pt-4 space-y-2.5 text-center">
+                <p className="text-xs text-slate-500">¿Es tu primer día o cambiaste de celular?</p>
+                <Link
+                  href="/registro"
+                  className="block w-full rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                >
+                  Alta de Colaborador (Con Código de Sucursal)
+                </Link>
+              </div>
             </div>
           ) : (
+            /* PANTALLA DEL COLABORADOR CON SESIÓN INICIADA */
             <div className="space-y-5">
-              {/* Selector explícito Entrada / Salida con preselección inteligente */}
-              <div className="space-y-2">
+              {/* Tarjeta de Usuario Iniciado */}
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                    <p className="truncate text-sm font-semibold text-slate-900">{perfil.nombre}</p>
+                  </div>
+                  <p className="truncate text-xs text-slate-500 mt-0.5">{perfil.email}</p>
+                </div>
+                <span className="ml-3 shrink-0 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                  Sesión activa
+                </span>
+              </div>
+
+              {/* Marcación Sugerida (Entrada / Salida) con botones grandes */}
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-700">Tipo de movimiento</span>
-                  <span className="text-[11px] text-slate-400">
-                    Sugerido: <strong className="font-semibold text-slate-600 capitalize">{tipoSugerido}</strong>
+                  <span className="text-xs font-medium text-slate-700">Marcación</span>
+                  <span className="text-xs text-slate-500">
+                    Sugerido: <strong className="font-semibold text-slate-900 capitalize">{tipoSugerido}</strong>
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-100 p-1">
+                <div className="grid grid-cols-2 gap-3 rounded-2xl bg-slate-100 p-1.5">
                   <button
                     type="button"
                     disabled={isPending}
                     onClick={() => setTipoSeleccionado('entrada')}
-                    className={`rounded-lg py-2.5 text-xs font-semibold transition-all ${
+                    className={`min-h-[54px] rounded-xl px-4 py-3 text-sm font-bold tracking-wide transition-all ${
                       tipoSeleccionado === 'entrada'
-                        ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
+                        ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-300'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
@@ -228,15 +319,21 @@ function TerminalContenido() {
                     type="button"
                     disabled={isPending}
                     onClick={() => setTipoSeleccionado('salida')}
-                    className={`rounded-lg py-2.5 text-xs font-semibold transition-all ${
+                    className={`min-h-[54px] rounded-xl px-4 py-3 text-sm font-bold tracking-wide transition-all ${
                       tipoSeleccionado === 'salida'
-                        ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200'
+                        ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-300'
                         : 'text-slate-500 hover:text-slate-800'
                     }`}
                   >
                     Salida
                   </button>
                 </div>
+
+                {ultimaMarca && String(ultimaMarca.tipo).toLowerCase() === tipoSeleccionado && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                    Atención: tu última marca fue <strong>{ultimaMarca.tipo}</strong> a las {ultimaMarca.hora} hs. Si repetís el mismo movimiento, debe pasar al menos 1 minuto.
+                  </p>
+                )}
 
                 {ultimaMarca && (
                   <p className="text-[11px] text-slate-500">
@@ -245,7 +342,7 @@ function TerminalContenido() {
                 )}
               </div>
 
-              {/* Escáner QR estable (sin parpadeos) */}
+              {/* Botón de Escaneo QR */}
               {!escaneando ? (
                 <button
                   onClick={() => {
@@ -260,7 +357,7 @@ function TerminalContenido() {
                     <span className="block text-sm font-semibold tracking-tight">
                       {isPending
                         ? 'Validando...'
-                        : `Escanear QR para ${tipoSeleccionado === 'entrada' ? 'Entrada' : 'Salida'}`}
+                        : `Marcar ${tipoSeleccionado === 'entrada' ? 'Entrada' : 'Salida'} con QR`}
                     </span>
                     <span className="block text-xs text-slate-400 mt-0.5">
                       Apuntá a la pantalla de la sucursal
@@ -274,7 +371,7 @@ function TerminalContenido() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-700">
-                      Registrando: <strong className="uppercase">{tipoSeleccionado}</strong>
+                      Marcando: <strong className="uppercase">{tipoSeleccionado}</strong>
                     </span>
                     <span className="text-slate-400">Enfocá el código QR</span>
                   </div>
@@ -313,19 +410,25 @@ function TerminalContenido() {
                 </div>
               )}
 
-              <div className="border-t border-slate-100 pt-3 flex items-center justify-between text-[11px] text-slate-400">
-                <span>{perfil.email}</span>
+              {/* Cierre de sesión protegido con doble confirmación para evitar toques accidentales */}
+              <div className="border-t border-slate-100 pt-3 flex justify-end">
                 <button
+                  type="button"
                   onClick={() => {
-                    if (confirm('¿Desvincular este perfil del navegador?')) {
+                    if (
+                      confirm(
+                        '¿Querés cerrar tu sesión de colaborador? Podrás volver a ingresar luego con tu correo y huella.'
+                      )
+                    ) {
                       window.localStorage.removeItem(STORAGE_PERFIL_KEY);
                       setPerfil(null);
                       setEstado('');
+                      setTipoEstado('idle');
                     }
                   }}
-                  className="underline hover:text-slate-600"
+                  className="text-[11px] font-medium text-slate-400 hover:text-slate-700"
                 >
-                  Cambiar usuario
+                  Cerrar sesión
                 </button>
               </div>
             </div>
@@ -334,7 +437,7 @@ function TerminalContenido() {
       </section>
 
       <footer className="mx-auto w-full max-w-md text-center text-[11px] text-slate-400">
-        AccesoMóvil Enterprise · Validación Presencial por QR + Biometría
+        AccesoMóvil · Portal del Colaborador
       </footer>
     </main>
   );

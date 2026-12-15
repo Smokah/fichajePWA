@@ -16,7 +16,11 @@ export async function autenticarAdmin(identificador: string, pin: string): Promi
   const cleanId = String(identificador ?? '').trim().toLowerCase();
   if (!cleanPin) throw new Error('Ingresá tu PIN de acceso.');
 
-  const masterPin = (process.env.ADMIN_PIN || '1234').trim();
+  const envMasterPin = (process.env.ADMIN_PIN || '').trim();
+  if (!envMasterPin && process.env.NODE_ENV === 'production') {
+    throw new Error('Configuración incompleta: definí ADMIN_PIN en las variables de entorno de producción.');
+  }
+  const masterPin = envMasterPin || '1234';
   if ((!cleanId || cleanId === 'admin' || cleanId === 'dueno') && cleanPin === masterPin) {
     return {
       id: 'master-owner',
@@ -295,8 +299,15 @@ export async function registrarFichajeManualAdmin(
     ? new Date(cleanFecha).toISOString()
     : new Date(`${cleanFecha}:00-03:00`).toISOString();
 
+  const { data: empRow } = await supabase
+    .from('empleados')
+    .select('sucursal_id')
+    .eq('id', empleadoId)
+    .maybeSingle();
+
   const { error } = await supabase.from('fichajes').insert({
     empleado_id: empleadoId,
+    sucursal_id: empRow?.sucursal_id ?? null,
     tipo,
     hora_registro: isoArgentina,
   });

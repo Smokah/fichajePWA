@@ -56,13 +56,13 @@ export default function RegistroBiometrico() {
         <Link href="/" className="text-xs font-medium text-slate-600 hover:text-slate-900">
           ← Volver
         </Link>
-        <span className="text-xs font-semibold text-slate-400">Alta Única de Dispositivo</span>
+        <span className="text-xs font-semibold text-slate-400">Alta de Colaborador</span>
       </header>
 
       <section className="mx-auto my-auto w-full max-w-md">
         <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm space-y-6">
           <div className="border-b border-slate-100 pb-4">
-            <h1 className="text-lg font-semibold text-slate-900">Vincular Teléfono (Única Vez)</h1>
+            <h1 className="text-lg font-semibold text-slate-900">Alta de Colaborador (Única Vez)</h1>
             <p className="text-xs text-slate-500 mt-1">
               Este registro se realiza una sola vez. Luego solo deberás escanear el QR de la sucursal para marcar asistencia.
             </p>

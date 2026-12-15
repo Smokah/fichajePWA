@@ -635,3 +635,52 @@ export async function sincronizarMarcaOfflineQR(payload: {
     };
   }
 }
+
+
+export interface MovimientoColaboradorLectura {
+  id: string;
+  tipo: 'entrada' | 'salida';
+  sucursal: string;
+  fechaHoraTexto: string;
+}
+
+export async function obtenerUltimosMovimientosColaborador(
+  empleadoId: string,
+  limite = 5
+): Promise<MovimientoColaboradorLectura[]> {
+  try {
+    const cleanId = String(empleadoId ?? '').trim();
+    if (!cleanId) return [];
+
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from('fichajes')
+      .select('id, tipo, hora_registro, sucursales(nombre)')
+      .eq('empleado_id', cleanId)
+      .order('hora_registro', { ascending: false })
+      .limit(Math.max(1, Math.min(20, Number(limite) || 5)));
+
+    if (error || !data) return [];
+
+    return data.map((row: any) => {
+      const esEntrada = String(row.tipo).toLowerCase() === 'entrada';
+      const dt = new Date(row.hora_registro);
+      const fechaHoraTexto = dt.toLocaleString('es-AR', {
+        timeZone: TZ_ARGENTINA,
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+      return {
+        id: String(row.id),
+        tipo: esEntrada ? 'entrada' : 'salida',
+        sucursal: (row.sucursales as any)?.nombre || 'Sede asignada',
+        fechaHoraTexto: `${fechaHoraTexto} hs`,
+      };
+    });
+  } catch {
+    return [];
+  }
+}

@@ -88,7 +88,7 @@ export async function obtenerDatosAdministrativos(
     supabase.from('sucursales').select('id, nombre, kiosk_key').order('id', { ascending: true }),
     supabase
       .from('empleados')
-      .select('id, nombre, email, sucursal_id, sucursales(nombre), credenciales_biometricas(id)')
+      .select('id, nombre, email, telefono, sucursal_id, sucursales(nombre), credenciales_biometricas(id)')
       .order('nombre', { ascending: true }),
     queryFichajes,
     session.rol === 'superadmin'
@@ -127,17 +127,18 @@ export async function obtenerDatosAdministrativos(
 export async function editarEmpleadoAdmin(
   credenciales: { identificador: string; pin: string },
   empleadoId: string,
-  datos: { nombre: string; email: string; sucursalId: number | null }
+  datos: { nombre: string; email: string; telefono?: string | null; sucursalId: number | null }
 ) {
   await verificarAutorizacion(credenciales);
   const nombre = normalizeName(datos.nombre);
   const email = normalizeEmail(datos.email);
+  const telefonoLimpio = String(datos.telefono ?? '').trim() || null;
   const sucursalId = datos.sucursalId ? Number(datos.sucursalId) : null;
 
   const supabase = getSupabaseAdmin();
   const { error } = await supabase
     .from('empleados')
-    .update({ nombre, email, sucursal_id: sucursalId })
+    .update({ nombre, email, telefono: telefonoLimpio, sucursal_id: sucursalId })
     .eq('id', empleadoId);
 
   if (error) {

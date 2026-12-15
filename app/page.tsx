@@ -11,6 +11,8 @@ import {
   iniciarRecuperacionSesionColaborador,
   verificarRecuperacionSesionColaborador,
   sincronizarMarcaOfflineQR,
+  obtenerUltimosMovimientosColaborador,
+  type MovimientoColaboradorLectura,
 } from './actions/fichaje';
 import { QrScanner } from '@/components/QrScanner';
 import { AyudaColaboradorButton } from '@/components/AyudaColaborador';
@@ -97,6 +99,8 @@ function TerminalContenido() {
 
   const [estado, setEstado] = useState('');
   const [tipoEstado, setTipoEstado] = useState<'idle' | 'ok' | 'err'>('idle');
+  const [ultimosMovimientos, setUltimosMovimientos] = useState<MovimientoColaboradorLectura[]>([]);
+  const [mostrarMovimientos, setMostrarMovimientos] = useState(true);
   const [pendientesOffline, setPendientesOffline] = useState<MarcaOfflinePendiente[]>([]);
   const [sincronizandoOffline, setSincronizandoOffline] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -107,10 +111,14 @@ function TerminalContenido() {
   }, [tipoSeleccionado]);
 
   const cargarSugerencia = useCallback(async (empId: string) => {
-    const res = await obtenerSugerenciaTurno(empId);
+    const [res, movs] = await Promise.all([
+      obtenerSugerenciaTurno(empId),
+      obtenerUltimosMovimientosColaborador(empId, 5),
+    ]);
     setTipoSugerido(res.sugerencia);
     setTipoSeleccionado(res.sugerencia);
     setUltimaMarca(res.ultimaMarca);
+    setUltimosMovimientos(movs);
   }, []);
 
   const sincronizarColaPendiente = useCallback(async () => {
@@ -548,6 +556,52 @@ function TerminalContenido() {
                   {estado}
                 </div>
               )}
+
+              {/* Historial de solo lectura: últimos 5 movimientos del colaborador */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                    Últimos 5 movimientos (Solo lectura)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMostrarMovimientos((prev) => !prev)}
+                    className="text-[11px] font-medium text-slate-500 underline hover:text-slate-800"
+                  >
+                    {mostrarMovimientos ? 'Ocultar' : 'Ver'}
+                  </button>
+                </div>
+
+                {mostrarMovimientos && (
+                  <>
+                    {ultimosMovimientos.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">Aún no hay movimientos registrados.</p>
+                    ) : (
+                      <ul className="divide-y divide-slate-200/80 text-xs">
+                        {ultimosMovimientos.map((m) => (
+                          <li key={m.id} className="flex items-center justify-between py-1.5 gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                                  m.tipo === 'entrada'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-rose-100 text-rose-800'
+                                }`}
+                              >
+                                {m.tipo}
+                              </span>
+                              <span className="truncate text-slate-700 font-medium">{m.sucursal}</span>
+                            </div>
+                            <span className="shrink-0 font-mono text-[11px] text-slate-500">
+                              {m.fechaHoraTexto}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </div>
 
               {/* Cierre de sesión protegido con doble confirmación para evitar toques accidentales */}
               <div className="border-t border-slate-100 pt-3 flex justify-end">

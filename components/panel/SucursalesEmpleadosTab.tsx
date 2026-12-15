@@ -35,6 +35,7 @@ export function SucursalesEmpleadosTab({
   const [editId, setEditId] = useState<string | null>(null);
   const [editNombre, setEditNombre] = useState('');
   const [editEmail, setEditEmail] = useState('');
+  const [editTelefono, setEditTelefono] = useState('');
   const [editSucursalId, setEditSucursalId] = useState<string>('');
   const [busqueda, setBusqueda] = useState('');
 
@@ -96,6 +97,7 @@ export function SucursalesEmpleadosTab({
     setEditId(emp.id);
     setEditNombre(emp.nombre);
     setEditEmail(emp.email || '');
+    setEditTelefono(emp.telefono || emp.celular || emp.whatsapp || '');
     setEditSucursalId(emp.sucursal_id ? String(emp.sucursal_id) : '');
   };
 
@@ -106,6 +108,7 @@ export function SucursalesEmpleadosTab({
         await editarEmpleadoAdmin(credenciales, editId, {
           nombre: editNombre,
           email: editEmail,
+          telefono: editTelefono,
           sucursalId: editSucursalId ? Number(editSucursalId) : null,
         });
         setEditId(null);
@@ -146,6 +149,7 @@ export function SucursalesEmpleadosTab({
     return (
       String(e.nombre).toLowerCase().includes(q) ||
       String(e.email).toLowerCase().includes(q) ||
+      String(e.telefono || '').toLowerCase().includes(q) ||
       String(e.sucursales?.nombre || '').toLowerCase().includes(q)
     );
   });
@@ -320,7 +324,7 @@ export function SucursalesEmpleadosTab({
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <th className="py-3 px-3">Colaborador</th>
-                <th className="py-3 px-3">Correo Electrónico</th>
+                <th className="py-3 px-3">Correo / WhatsApp</th>
                 <th className="py-3 px-3">Sede Base</th>
                 <th className="py-3 px-3">Dispositivo</th>
                 <th className="py-3 px-3 text-right">Acciones</th>
@@ -349,11 +353,19 @@ export function SucursalesEmpleadosTab({
                             className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                           />
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td className="py-2.5 px-3 space-y-1.5">
                           <input
                             type="email"
                             value={editEmail}
                             onChange={(e) => setEditEmail(e.target.value)}
+                            placeholder="Correo electrónico"
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <input
+                            type="tel"
+                            value={editTelefono}
+                            onChange={(e) => setEditTelefono(e.target.value)}
+                            placeholder="WhatsApp (ej. 3815123456)"
                             className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                           />
                         </td>
@@ -394,7 +406,12 @@ export function SucursalesEmpleadosTab({
                   return (
                     <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3 px-3 font-medium text-slate-900">{emp.nombre}</td>
-                      <td className="py-3 px-3 text-slate-600">{emp.email}</td>
+                      <td className="py-3 px-3 text-slate-600">
+                        <div>{emp.email}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {emp.telefono || emp.celular || emp.whatsapp || 'Sin WhatsApp'}
+                        </div>
+                      </td>
                       <td className="py-3 px-3 text-slate-600">{emp.sucursales?.nombre || 'Sin asignar'}</td>
                       <td className="py-3 px-3">
                         {vinculado ? (

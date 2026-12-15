@@ -156,10 +156,13 @@ export async function obtenerEstadoOnlineColaboradores(credenciales: {
       };
     }
 
+    const telefonoRaw =
+      emp.telefono || emp.celular || emp.whatsapp || emp.phone || null;
     return {
       empleadoId: emp.id,
       nombre: emp.nombre,
       email: emp.email,
+      telefono: telefonoRaw ? String(telefonoRaw) : null,
       sucursalAsignada,
       sucursalActual: sucursalActiva,
       situacion: 'SALIO_O_DESCANSO',

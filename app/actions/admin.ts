@@ -88,7 +88,7 @@ export async function obtenerDatosAdministrativos(
     supabase.from('sucursales').select('id, nombre, kiosk_key').order('id', { ascending: true }),
     supabase
       .from('empleados')
-      .select('id, nombre, email, telefono, sucursal_id, sucursales(nombre), credenciales_biometricas(id)')
+      .select('id, nombre, email, sucursal_id, sucursales(nombre), credenciales_biometricas(id)')
       .order('nombre', { ascending: true }),
     queryFichajes,
     session.rol === 'superadmin'
@@ -103,10 +103,15 @@ export async function obtenerDatosAdministrativos(
   if (empleadosRes.error) throw new Error(empleadosRes.error.message);
   if (fichajesRes.error) throw new Error(fichajesRes.error.message);
 
+  const empleadosNormalizados = (empleadosRes.data ?? []).map((emp: any) => ({
+    ...emp,
+    telefono: emp.telefono ?? emp.celular ?? emp.whatsapp ?? null,
+  }));
+
   const sucursalForzada = session.sucursal_id ? String(session.sucursal_id) : filtros?.sucursalId;
 
   let fichajes = fichajesRes.data ?? [];
-  let empleados = empleadosRes.data ?? [];
+  let empleados = empleadosNormalizados;
 
   if (sucursalForzada && sucursalForzada !== 'TODAS') {
     fichajes = fichajes.filter((f: any) => String(f.sucursal_id ?? f.empleados?.sucursal_id) === sucursalForzada);
@@ -136,10 +141,18 @@ export async function editarEmpleadoAdmin(
   const sucursalId = datos.sucursalId ? Number(datos.sucursalId) : null;
 
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase
+  let { error } = await supabase
     .from('empleados')
     .update({ nombre, email, telefono: telefonoLimpio, sucursal_id: sucursalId })
     .eq('id', empleadoId);
+
+  if (error && /column.*telefono.*does not exist/i.test(error.message)) {
+    const retry = await supabase
+      .from('empleados')
+      .update({ nombre, email, sucursal_id: sucursalId })
+      .eq('id', empleadoId);
+    error = retry.error;
+  }
 
   if (error) {
     if (error.message.includes('duplicate')) throw new Error('Ya existe otro empleado con ese correo.');

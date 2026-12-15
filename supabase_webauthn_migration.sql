@@ -242,3 +242,8 @@ select 'Sucursal Central'
 where not exists (select 1 from public.sucursales);
 
 notify pgrst, 'reload schema';
+
+
+-- Agregar columna telefono a empleados si aún no existe (para WhatsApp / contacto)
+alter table public.empleados
+  add column if not exists telefono text;

@@ -76,9 +76,8 @@ export function RegistrosTab({ credenciales, fichajes, empleados, onRefresh }: R
         `"${dt.toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', second: '2-digit' })}"`,
       ];
     });
-    const bom = '﻿';
-    const csvContent = bom + [headers.join(sep), ...rows.map((e) => e.join(sep))].join('
-');
+    const bom = '\uFEFF';
+    const csvContent = bom + [headers.join(sep), ...rows.map((e) => e.join(sep))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

@@ -238,42 +238,88 @@ export async function eliminarUsuarioAdmin(credenciales: { identificador: string
 
 // --- SUCURSALES, CÓDIGOS Y PASSKEYS ---
 
-export async function crearSucursalAdmin(credenciales: { identificador: string; pin: string }, nombre: string) {
-  await verificarAutorizacion(credenciales);
+export async function crearSucursalAdmin(
+  credenciales: { identificador: string; pin: string },
+  nombre: string,
+  codigoSeguridadAdmin?: string
+) {
+  // Alta de sucursal restringida a superadmin + validación de código de seguridad operativo
+  const session = await verificarAutorizacion(credenciales, true);
   const cleanName = normalizeName(nombre);
+
+  const requiredBranchCode = (process.env.BRANCH_CREATE_CODE || '').trim();
+  const providedCode = String(codigoSeguridadAdmin ?? '').trim();
+
+  if (requiredBranchCode) {
+    if (!providedCode || providedCode !== requiredBranchCode) {
+      throw new Error('Código de seguridad para alta de sucursal inválido.');
+    }
+  } else {
+    // Si no está configurada BRANCH_CREATE_CODE en entorno, exigir un código explícito de al menos 6 caracteres
+    if (providedCode.length < 6) {
+      throw new Error(
+        'Ingresá un código de seguridad de al menos 6 caracteres para autorizar el alta de la sucursal.'
+      );
+    }
+  }
+
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase.from('sucursales').insert({ nombre: cleanName });
+
+  // Evitar altas duplicadas por nombre normalizado (case-insensitive)
+  const { data: existentes } = await supabase.from('sucursales').select('id, nombre');
+  const duplicada = (existentes ?? []).some(
+    (s: any) => String(s.nombre || '').trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicada) {
+    throw new Error('Ya existe una sucursal registrada con ese nombre.');
+  }
+
+  const kioskBytes = new Uint8Array(12);
+  crypto.getRandomValues(kioskBytes);
+  const kioskKey = Array.from(kioskBytes, (b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 16);
+
+  const { data: creada, error } = await supabase
+    .from('sucursales')
+    .insert({ nombre: cleanName, kiosk_key: kioskKey })
+    .select('id, nombre, kiosk_key')
+    .single();
+
   if (error) throw new Error(error.message);
-  return { success: true };
+  return { success: true, sucursal: creada, autorizadoPor: session.email };
 }
 
 export async function generarCodigoSucursalAdmin(
   credenciales: { identificador: string; pin: string },
   sucursalId: number,
-  maxUsos = 30,
-  diasValidez = 30
+  maxUsos = 10,
+  diasValidez = 7
 ) {
   await verificarAutorizacion(credenciales);
   if (!sucursalId) throw new Error('Seleccioná una sucursal.');
+
+  const usosLimitados = Math.min(200, Math.max(1, Number(maxUsos) || 10));
+  const diasLimitados = Math.min(90, Math.max(1, Number(diasValidez) || 7));
 
   const randomBytes = new Uint8Array(8);
   crypto.getRandomValues(randomBytes);
   const codigoPlano = Array.from(randomBytes, (b) => b.toString(16).padStart(2, '0')).join('');
   const codigoHash = await sha256Hex(codigoPlano);
-  const expiresAt = new Date(Date.now() + diasValidez * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + diasLimitados * 24 * 60 * 60 * 1000).toISOString();
 
   const supabase = getSupabaseAdmin();
   const { error } = await supabase.from('codigos_alta_sucursal').insert({
     sucursal_id: Number(sucursalId),
     codigo_hash: codigoHash,
     expires_at: expiresAt,
-    max_usos: Number(maxUsos) || 30,
+    max_usos: usosLimitados,
     usos: 0,
     activo: true,
   });
 
   if (error) throw new Error(error.message);
-  return { codigoPlano };
+  return { codigoPlano, maxUsos: usosLimitados, diasValidez: diasLimitados };
 }
 
 export async function resetearPasskeyEmpleado(credenciales: { identificador: string; pin: string }, empleadoId: string) {

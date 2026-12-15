@@ -14,7 +14,15 @@ const TZ_ARGENTINA = 'America/Argentina/Buenos_Aires';
 
 type ChallengePurpose = 'registration' | 'authentication';
 type ActionResult =
-  | { success: true; tipo: 'entrada' | 'salida'; sucursal: string; hora: string }
+  | {
+      success: true;
+      tipo: 'entrada' | 'salida';
+      sucursal: string;
+      hora: string;
+      qrToken?: string;
+      sucursalId?: number;
+      horaIso?: string;
+    }
   | { success: false; error: string };
 
 function getInicioDiaArgentinaISO(): string {
@@ -425,6 +433,8 @@ export async function confirmarFichajeConQR(
       success: true,
       tipo: tipoFinal,
       sucursal: suc?.nombre || 'Sede registrada',
+      sucursalId,
+      horaIso: now.toISOString(),
       hora: now.toLocaleTimeString('es-AR', {
         timeZone: TZ_ARGENTINA,
         hour: '2-digit',
@@ -534,6 +544,94 @@ export async function verificarRecuperacionSesionColaborador(
     return {
       success: false as const,
       error: error instanceof Error ? error.message : 'No se pudo iniciar sesión en este dispositivo.',
+    };
+  }
+}
+
+
+export async function sincronizarMarcaOfflineQR(payload: {
+  empleadoId: string;
+  qrRaw: string;
+  tipoFichaje: 'entrada' | 'salida';
+  horaCapturadaIso: string;
+}): Promise<{ success: boolean; mensaje: string }> {
+  try {
+    const raw = String(payload.qrRaw ?? '').trim();
+    let extractedToken = raw;
+    try {
+      if (raw.startsWith('http://') || raw.startsWith('https://')) {
+        const url = new URL(raw);
+        extractedToken = url.searchParams.get('qr') || raw;
+      }
+    } catch {
+      // mantener raw
+    }
+
+    if (!/^[a-f0-9]{48}$/i.test(extractedToken)) {
+      return { success: false, mensaje: 'QR offline con formato inválido.' };
+    }
+
+    const empleado = await getEmpleadoById(payload.empleadoId);
+    const supabase = getSupabaseAdmin();
+
+    const { data: credentials } = await supabase
+      .from('credenciales_biometricas')
+      .select('credential_id')
+      .eq('empleado_id', empleado.id);
+
+    if (!credentials || credentials.length === 0) {
+      return { success: false, mensaje: 'Dispositivo sin credencial biométrica válida.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const { data: qrConsumido } = await supabase
+      .from('qr_tokens_dinamicos')
+      .update({
+        consumed_at: nowIso,
+        consumed_by: empleado.id,
+      })
+      .eq('token', extractedToken.toLowerCase())
+      .is('consumed_at', null)
+      .gt('expires_at', nowIso)
+      .select('id, sucursal_id, sucursales(nombre)')
+      .maybeSingle();
+
+    const sucursalId = qrConsumido?.sucursal_id ?? empleado.sucursal_id;
+    const sucursalNombre = (qrConsumido?.sucursales as any)?.nombre || (empleado.sucursales as any)?.nombre || 'Sucursal';
+
+    if (!sucursalId) {
+      return { success: false, mensaje: 'No se pudo determinar la sucursal del fichaje offline.' };
+    }
+
+    const fechaMarca = payload.horaCapturadaIso && !Number.isNaN(Date.parse(payload.horaCapturadaIso))
+      ? new Date(payload.horaCapturadaIso)
+      : new Date();
+
+    const { error: insertErr } = await supabase.from('fichajes').insert({
+      empleado_id: empleado.id,
+      sucursal_id: sucursalId,
+      tipo: payload.tipoFichaje === 'salida' ? 'salida' : 'entrada',
+      hora_registro: fechaMarca.toISOString(),
+    });
+
+    if (insertErr) {
+      return { success: false, mensaje: 'Error al volcar marca offline: ' + insertErr.message };
+    }
+
+    const horaAr = fechaMarca.toLocaleTimeString('es-AR', {
+      timeZone: TZ_ARGENTINA,
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    return {
+      success: true,
+      mensaje: `Sincronizada ${payload.tipoFichaje} (${horaAr} hs · ${sucursalNombre})`,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      mensaje: err instanceof Error ? err.message : 'Error sincronizando marca offline.',
     };
   }
 }

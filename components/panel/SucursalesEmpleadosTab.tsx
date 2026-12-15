@@ -25,7 +25,10 @@ export function SucursalesEmpleadosTab({
   onRefresh,
 }: SucursalesTabProps) {
   const [nuevaSucursal, setNuevaSucursal] = useState('');
+  const [codigoSeguridadSucursal, setCodigoSeguridadSucursal] = useState('');
   const [sucursalCodigo, setSucursalCodigo] = useState<number>(sucursales[0]?.id || 1);
+  const [maxUsosCodigo, setMaxUsosCodigo] = useState<number>(10);
+  const [diasValidezCodigo, setDiasValidezCodigo] = useState<number>(7);
   const [codigoGenerado, setCodigoGenerado] = useState('');
 
   // Edición inline de empleado
@@ -38,11 +41,21 @@ export function SucursalesEmpleadosTab({
   const [isPending, startTransition] = useTransition();
 
   const handleCrearSucursal = () => {
-    if (!nuevaSucursal.trim()) return;
+    if (!nuevaSucursal.trim()) {
+      alert('Ingresá el nombre de la nueva sucursal.');
+      return;
+    }
+    if (codigoSeguridadSucursal.trim().length < 6) {
+      alert('Ingresá el código de seguridad de autorización (mínimo 6 caracteres).');
+      return;
+    }
+    if (!confirm(`Confirmar alta segura de la sucursal "${nuevaSucursal.trim()}"?`)) return;
+
     startTransition(async () => {
       try {
-        await crearSucursalAdmin(credenciales, nuevaSucursal);
+        await crearSucursalAdmin(credenciales, nuevaSucursal, codigoSeguridadSucursal);
         setNuevaSucursal('');
+        setCodigoSeguridadSucursal('');
         onRefresh();
       } catch (e) {
         alert(e instanceof Error ? e.message : 'Error creando sucursal');
@@ -53,7 +66,12 @@ export function SucursalesEmpleadosTab({
   const handleGenerarCodigo = () => {
     startTransition(async () => {
       try {
-        const res = await generarCodigoSucursalAdmin(credenciales, sucursalCodigo, 30, 30);
+        const res = await generarCodigoSucursalAdmin(
+          credenciales,
+          sucursalCodigo,
+          maxUsosCodigo,
+          diasValidezCodigo
+        );
         setCodigoGenerado(res.codigoPlano);
         onRefresh();
       } catch (e) {
@@ -138,27 +156,35 @@ export function SucursalesEmpleadosTab({
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Tarjeta 1: Terminales QR Dinámicos por Sede */}
         <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">Sucursales y Terminales QR Dinámicos</h2>
               <p className="text-xs text-slate-500">
-                Abrí el modo Kiosco en una tablet/monitor en cada sede para mostrar códigos QR de un solo uso
+                Alta protegida (Superadmin + código de seguridad) y terminales QR de un solo uso por sede
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="grid gap-2 sm:grid-cols-3">
               <input
                 type="text"
-                placeholder="Nueva sucursal..."
+                placeholder="Nombre nueva sucursal..."
                 value={nuevaSucursal}
                 onChange={(e) => setNuevaSucursal(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
+              />
+              <input
+                type="password"
+                placeholder="Código de seguridad (mín. 6)"
+                value={codigoSeguridadSucursal}
+                onChange={(e) => setCodigoSeguridadSucursal(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
               />
               <button
+                type="button"
                 onClick={handleCrearSucursal}
                 disabled={isPending}
-                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
               >
-                + Agregar Sede
+                + Alta Segura de Sede
               </button>
             </div>
           </div>
@@ -219,7 +245,32 @@ export function SucursalesEmpleadosTab({
                 </option>
               ))}
             </select>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] text-slate-500 mb-0.5">Máx. altas</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={maxUsosCodigo}
+                  onChange={(e) => setMaxUsosCodigo(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-slate-500 mb-0.5">Vigencia (días)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={diasValidezCodigo}
+                  onChange={(e) => setDiasValidezCodigo(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
             <button
+              type="button"
               onClick={handleGenerarCodigo}
               disabled={isPending}
               className="w-full rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"

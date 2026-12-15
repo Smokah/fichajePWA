@@ -10,6 +10,7 @@ import {
   obtenerSugerenciaTurno,
   iniciarRecuperacionSesionColaborador,
   verificarRecuperacionSesionColaborador,
+  sincronizarMarcaOfflineQR,
 } from './actions/fichaje';
 import { QrScanner } from '@/components/QrScanner';
 import { AyudaColaboradorButton } from '@/components/AyudaColaborador';
@@ -20,6 +21,34 @@ interface PerfilVinculado {
   nombre: string;
   email: string;
   sucursal: string;
+}
+
+
+const STORAGE_COLA_OFFLINE_KEY = 'accesomovil_cola_qr_offline_v1';
+
+interface MarcaOfflinePendiente {
+  id: string;
+  empleadoId: string;
+  qrRaw: string;
+  tipoFichaje: 'entrada' | 'salida';
+  horaCapturadaIso: string;
+}
+
+function leerColaOffline(): MarcaOfflinePendiente[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_COLA_OFFLINE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarColaOffline(items: MarcaOfflinePendiente[]) {
+  try {
+    window.localStorage.setItem(STORAGE_COLA_OFFLINE_KEY, JSON.stringify(items));
+  } catch {
+    // ignorar
+  }
 }
 
 function RelojEnVivo() {
@@ -68,6 +97,8 @@ function TerminalContenido() {
 
   const [estado, setEstado] = useState('');
   const [tipoEstado, setTipoEstado] = useState<'idle' | 'ok' | 'err'>('idle');
+  const [pendientesOffline, setPendientesOffline] = useState<MarcaOfflinePendiente[]>([]);
+  const [sincronizandoOffline, setSincronizandoOffline] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const tipoSeleccionadoRef = useRef<'entrada' | 'salida'>('entrada');
@@ -82,6 +113,42 @@ function TerminalContenido() {
     setUltimaMarca(res.ultimaMarca);
   }, []);
 
+  const sincronizarColaPendiente = useCallback(async () => {
+    const cola = leerColaOffline();
+    setPendientesOffline(cola);
+    if (cola.length === 0) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    setSincronizandoOffline(true);
+    const restantes: MarcaOfflinePendiente[] = [];
+    let sincronizadasCount = 0;
+
+    for (const item of cola) {
+      const res = await sincronizarMarcaOfflineQR({
+        empleadoId: item.empleadoId,
+        qrRaw: item.qrRaw,
+        tipoFichaje: item.tipoFichaje,
+        horaCapturadaIso: item.horaCapturadaIso,
+      });
+      if (res.success) {
+        sincronizadasCount += 1;
+      } else {
+        restantes.push(item);
+      }
+    }
+
+    guardarColaOffline(restantes);
+    setPendientesOffline(restantes);
+    setSincronizandoOffline(false);
+
+    if (sincronizadasCount > 0) {
+      setTipoEstado('ok');
+      setEstado(
+        `Se volcaron ${sincronizadasCount} marcación(es) tomadas sin internet a la base de datos.`
+      );
+    }
+  }, []);
+
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_PERFIL_KEY);
@@ -92,12 +159,24 @@ function TerminalContenido() {
           cargarSugerencia(parsed.empleadoId);
         }
       }
+      setPendientesOffline(leerColaOffline());
     } catch {
       // ignorar
     } finally {
       setCargandoPerfil(false);
     }
   }, [cargarSugerencia]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      sincronizarColaPendiente();
+    };
+    window.addEventListener('online', onOnline);
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      sincronizarColaPendiente();
+    }
+    return () => window.removeEventListener('online', onOnline);
+  }, [sincronizarColaPendiente]);
 
   const handleVolverAIniciarSesion = () => {
     if (!emailLogin.trim()) {
@@ -140,10 +219,43 @@ function TerminalContenido() {
     });
   };
 
+  const encolarMarcaOffline = useCallback(
+    (qrLeido: string, perfilActual: PerfilVinculado, tipoAEnviar: 'entrada' | 'salida') => {
+      const nuevaMarca: MarcaOfflinePendiente = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        empleadoId: perfilActual.empleadoId,
+        qrRaw: qrLeido,
+        tipoFichaje: tipoAEnviar,
+        horaCapturadaIso: new Date().toISOString(),
+      };
+      const actualizada = [...leerColaOffline(), nuevaMarca];
+      guardarColaOffline(actualizada);
+      setPendientesOffline(actualizada);
+
+      const horaLocal = new Date(nuevaMarca.horaCapturadaIso).toLocaleTimeString('es-AR', {
+        timeZone: 'America/Argentina/Buenos_Aires',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setTipoEstado('ok');
+      setEstado(
+        `Sin conexión: ${tipoAEnviar === 'entrada' ? 'Entrada' : 'Salida'} guardada a las ${horaLocal} hs. Se enviará automáticamente al volver internet.`
+      );
+      setTipoSugerido(tipoAEnviar === 'entrada' ? 'salida' : 'entrada');
+      setTipoSeleccionado(tipoAEnviar === 'entrada' ? 'salida' : 'entrada');
+    },
+    []
+  );
+
   const procesarCodigoQR = useCallback(
     (qrLeido: string, perfilActual: PerfilVinculado) => {
       setEscaneando(false);
       const tipoAEnviar = tipoSeleccionadoRef.current;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        encolarMarcaOffline(qrLeido, perfilActual, tipoAEnviar);
+        return;
+      }
 
       startTransition(async () => {
         try {
@@ -179,12 +291,21 @@ function TerminalContenido() {
             setEstado(res.error);
           }
         } catch (error) {
-          setTipoEstado('err');
-          setEstado(error instanceof Error ? error.message : 'Operación cancelada.');
+          const msg = error instanceof Error ? error.message : 'Operación cancelada.';
+          const esFallaRed =
+            (typeof navigator !== 'undefined' && !navigator.onLine) ||
+            /fetch|network|failed to fetch|load failed|connection/i.test(msg);
+
+          if (esFallaRed) {
+            encolarMarcaOffline(qrLeido, perfilActual, tipoAEnviar);
+          } else {
+            setTipoEstado('err');
+            setEstado(msg);
+          }
         }
       });
     },
-    [cargarSugerencia, router, searchParams]
+    [cargarSugerencia, encolarMarcaOffline, router, searchParams]
   );
 
   // Si escaneó el QR directamente desde la cámara nativa del teléfono (/?qr=TOKEN)
@@ -341,6 +462,24 @@ function TerminalContenido() {
                   </p>
                 )}
               </div>
+
+                            {pendientesOffline.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                  <span>
+                    {sincronizandoOffline
+                      ? 'Volcando marcas guardadas sin internet...'
+                      : `${pendientesOffline.length} marca(s) QR guardada(s) sin internet pendiente(s) de envío.`}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={sincronizandoOffline}
+                    onClick={() => sincronizarColaPendiente()}
+                    className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    {sincronizandoOffline ? 'Enviando...' : 'Sincronizar'}
+                  </button>
+                </div>
+              )}
 
               {/* Botón de Escaneo QR */}
               {!escaneando ? (

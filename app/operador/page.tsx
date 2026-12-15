@@ -8,6 +8,23 @@ import {
 } from '../actions/operador';
 import type { AdminSession } from '../actions/admin';
 
+
+function buildWhatsAppUrl(telefono: string | null, nombre: string, sucursal: string): string | null {
+  if (!telefono) return null;
+  let digits = telefono.replace(/\D+/g, '');
+  if (!digits) return null;
+  // Normalizar teléfonos móviles argentinos si vienen locales (ej. 381xxxxxxx o 15xxxxxxx)
+  if (digits.length === 10) {
+    digits = `549${digits}`;
+  } else if (digits.startsWith('54') && !digits.startsWith('549') && digits.length >= 12) {
+    digits = `549${digits.slice(2)}`;
+  }
+  const texto = encodeURIComponent(
+    `Hola ${nombre}, te contacto desde Operación (${sucursal}) por disponibilidad en el turno.`
+  );
+  return `https://wa.me/${digits}?text=${texto}`;
+}
+
 export default function PanelOperadorEnVivo() {
   const [identificador, setIdentificador] = useState('');
   const [pin, setPin] = useState('');
@@ -338,12 +355,13 @@ export default function PanelOperadorEnVivo() {
                   <th className="py-3 px-3">Sucursal</th>
                   <th className="py-3 px-3">Detalle de Horario Hoy</th>
                   <th className="py-3 px-3 text-right">Acumulado Hoy</th>
+                  <th className="py-3 px-3 text-right">Contacto</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtrados.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-10 text-center text-xs text-slate-400">
+                    <td colSpan={6} className="py-10 text-center text-xs text-slate-400">
                       No hay colaboradores en esta situación para los filtros elegidos.
                     </td>
                   </tr>
@@ -391,6 +409,24 @@ export default function PanelOperadorEnVivo() {
                       </td>
                       <td className="py-3.5 px-3 text-right font-mono text-xs font-semibold text-slate-800">
                         {c.horasAcumuladasTexto}
+                      </td>
+                      <td className="py-3.5 px-3 text-right">
+                        {(() => {
+                          const waHref = buildWhatsAppUrl(c.telefono, c.nombre, c.sucursalActual);
+                          if (!waHref) {
+                            return <span className="text-[11px] text-slate-400">Sin número</span>;
+                          }
+                          return (
+                            <a
+                              href={waHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              WhatsApp ↗
+                            </a>
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))

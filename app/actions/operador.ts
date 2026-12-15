@@ -10,6 +10,7 @@ export interface EstadoColaboradorOnline {
   empleadoId: string;
   nombre: string;
   email: string;
+  telefono: string | null;
   sucursalAsignada: string;
   sucursalActual: string;
   situacion: 'EN_TURNO' | 'SALIO_O_DESCANSO' | 'SIN_INGRESO_HOY';
@@ -43,7 +44,7 @@ export async function obtenerEstadoOnlineColaboradores(credenciales: {
     supabase.from('sucursales').select('id, nombre').order('id', { ascending: true }),
     supabase
       .from('empleados')
-      .select('id, nombre, email, sucursal_id, sucursales(nombre)')
+      .select('*')
       .order('nombre', { ascending: true }),
     supabase
       .from('fichajes')
@@ -71,13 +72,22 @@ export async function obtenerEstadoOnlineColaboradores(credenciales: {
 
   const listado: EstadoColaboradorOnline[] = empleadosLista.map((emp: any) => {
     const marcas = marcasPorEmpleado.get(emp.id) ?? [];
-    const sucursalAsignada = emp.sucursales?.nombre || 'Sin sede';
+    const sedePorId = new Map<number, string>(
+      (sucursalesRes.data ?? []).map((s: any) => [Number(s.id), String(s.nombre)])
+    );
+    const sucursalAsignada =
+      emp.sucursales?.nombre ||
+      (emp.sucursal_id ? sedePorId.get(Number(emp.sucursal_id)) : null) ||
+      'Sin sede';
 
     if (marcas.length === 0) {
+      const telefonoRaw =
+        emp.telefono || emp.celular || emp.whatsapp || emp.phone || null;
       return {
         empleadoId: emp.id,
         nombre: emp.nombre,
         email: emp.email,
+        telefono: telefonoRaw ? String(telefonoRaw) : null,
         sucursalAsignada,
         sucursalActual: sucursalAsignada,
         situacion: 'SIN_INGRESO_HOY',
@@ -123,10 +133,13 @@ export async function obtenerEstadoOnlineColaboradores(credenciales: {
     if (entradaAbierta) {
       const minEnCurso = Math.max(0, Math.round((ahora.getTime() - entradaAbierta.getTime()) / 60000));
       const totalHoy = Math.round(minutosCerrados + minEnCurso);
+      const telefonoRaw =
+        emp.telefono || emp.celular || emp.whatsapp || emp.phone || null;
       return {
         empleadoId: emp.id,
         nombre: emp.nombre,
         email: emp.email,
+        telefono: telefonoRaw ? String(telefonoRaw) : null,
         sucursalAsignada,
         sucursalActual: sucursalActiva,
         situacion: 'EN_TURNO',

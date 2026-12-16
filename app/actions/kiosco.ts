@@ -12,12 +12,25 @@ export async function emitirQrDinamicoKiosco(kioskKey: string) {
 
   const { data: sucursal, error: sucError } = await supabase
     .from('sucursales')
-    .select('id, nombre')
+    .select('id, nombre, organization_id, is_active, organizaciones(license_status, expires_at)')
     .eq('kiosk_key', cleanKey)
     .maybeSingle();
 
   if (sucError || !sucursal) {
     throw new Error('Terminal no autorizada o clave de sucursal inválida.');
+  }
+
+  if (sucursal.is_active === false) {
+    throw new Error('Esta sucursal se encuentra desactivada.');
+  }
+
+  const org = Array.isArray(sucursal.organizaciones)
+    ? sucursal.organizaciones[0]
+    : (sucursal.organizaciones as { license_status?: string; expires_at?: string } | null);
+
+  // En grace_period se permite emitir QR y fichar; solo se bloquea en suspended
+  if (org?.license_status === 'suspended') {
+    throw new Error('Servicio suspendido por licencia. Contactá a administración.');
   }
 
   // Limpiar tokens expirados o consumidos hace más de 10 minutos
@@ -35,6 +48,7 @@ export async function emitirQrDinamicoKiosco(kioskKey: string) {
     .from('qr_tokens_dinamicos')
     .insert({
       sucursal_id: sucursal.id,
+      organization_id: sucursal.organization_id ?? null,
       token,
       expires_at: expiresAt,
     })

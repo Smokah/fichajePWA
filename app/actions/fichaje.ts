@@ -35,17 +35,33 @@ function getInicioDiaArgentinaISO(): string {
   return new Date(`${fechaAr}T00:00:00.000-03:00`).toISOString();
 }
 
+async function verificarLicenciaParaFichaje(organizationId: string | null | undefined) {
+  if (!organizationId) return;
+  const supabase = getSupabaseAdmin();
+  const { data: org } = await supabase
+    .from('organizaciones')
+    .select('license_status')
+    .eq('id', organizationId)
+    .maybeSingle();
+
+  // En active y grace_period se permite fichar; solo suspended bloquea
+  if (org?.license_status === 'suspended') {
+    throw new Error('Licencia suspendida: el registro de fichajes está pausado. Contactá a administración.');
+  }
+}
+
 async function getEmpleadoByEmail(email: string) {
   const supabase = getSupabaseAdmin();
   const normalizedEmail = normalizeEmail(email);
   const { data, error } = await supabase
     .from('empleados')
-    .select('id, nombre, email, sucursal_id, sucursales(nombre)')
+    .select('id, nombre, email, sucursal_id, organization_id, is_active, sucursales(nombre)')
     .eq('email', normalizedEmail)
     .maybeSingle();
 
   if (error) throw new Error('No se pudo consultar el empleado.');
   if (!data) throw new Error('El correo no está registrado.');
+  if (data.is_active === false) throw new Error('Colaborador dado de baja. Contactá a administración.');
   return data;
 }
 
@@ -53,11 +69,12 @@ async function getEmpleadoById(empleadoId: string) {
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from('empleados')
-    .select('id, nombre, email, sucursal_id, sucursales(nombre)')
+    .select('id, nombre, email, sucursal_id, organization_id, is_active, sucursales(nombre)')
     .eq('id', empleadoId)
     .maybeSingle();
 
   if (error || !data) throw new Error('Dispositivo no vinculado. Realizá el alta por única vez.');
+  if (data.is_active === false) throw new Error('Colaborador dado de baja. Contactá a administración.');
   return data;
 }
 
@@ -157,6 +174,55 @@ export async function iniciarAltaEmpleado(nombre: string, email: string, branchC
   const codeHash = await sha256Hex(code);
   const supabase = getSupabaseAdmin();
 
+  // Validar licencia y cupo de empleados activos de la organización dueña del código antes de registrar
+  const { data: codigoRow } = await supabase
+    .from('codigos_alta_sucursal')
+    .select('sucursal_id, organization_id, sucursales(organization_id)')
+    .eq('codigo_hash', codeHash)
+    .eq('activo', true)
+    .maybeSingle();
+
+  const orgIdCodigo =
+    codigoRow?.organization_id ??
+    (codigoRow?.sucursales as { organization_id?: string } | null)?.organization_id ??
+    null;
+
+  if (orgIdCodigo) {
+    const { data: org } = await supabase
+      .from('organizaciones')
+      .select('license_status, max_empleados')
+      .eq('id', orgIdCodigo)
+      .maybeSingle();
+
+    if (org?.license_status === 'suspended') {
+      throw new Error('La licencia de esta organización está suspendida.');
+    }
+
+    if (org?.max_empleados) {
+      // Verificar si el empleado ya existía en esa org (re-vinculación) o si es nuevo
+      const { data: existente } = await supabase
+        .from('empleados')
+        .select('id, is_active')
+        .eq('email', normalizedEmail)
+        .eq('organization_id', orgIdCodigo)
+        .maybeSingle();
+
+      if (!existente) {
+        const { count: activosCount } = await supabase
+          .from('empleados')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', orgIdCodigo)
+          .eq('is_active', true);
+
+        if ((activosCount ?? 0) >= org.max_empleados) {
+          throw new Error(
+            `La empresa alcanzó el tope de ${org.max_empleados} colaboradores activos de su plan. Solicitá ampliar el cupo en Administración.`
+          );
+        }
+      }
+    }
+  }
+
   const { data, error } = await supabase.rpc('registrar_empleado_con_codigo_sucursal', {
     p_nombre: normalizedName,
     p_email: normalizedEmail,
@@ -169,11 +235,20 @@ export async function iniciarAltaEmpleado(nombre: string, email: string, branchC
     if (msg.includes('CODIGO_SUCURSAL_SIN_CUPOS')) throw new Error('El código alcanzó el máximo de altas permitido.');
     if (msg.includes('EMAIL_OTRA_SUCURSAL')) throw new Error('Este correo ya está registrado en otra sucursal.');
     if (msg.includes('EMAIL_DUPLICADO')) throw new Error('Correo duplicado. Contactá a administración.');
+    if (msg.includes('CUPO_EMPLEADOS_EXCEDIDO')) throw new Error('Se alcanzó el cupo máximo de colaboradores activos del plan.');
     throw new Error('No se pudo completar el alta.');
   }
 
   const empleado = Array.isArray(data) ? data[0] : data;
   if (!empleado?.id || !empleado?.nombre) throw new Error('Error al crear el registro.');
+
+  // Asegurar que el empleado tenga asignado el organization_id de la sucursal
+  if (orgIdCodigo && !empleado.organization_id) {
+    await supabase
+      .from('empleados')
+      .update({ organization_id: orgIdCodigo, is_active: true })
+      .eq('id', empleado.id);
+  }
 
   const { data: existingCredentials } = await supabase
     .from('credenciales_biometricas')
@@ -215,6 +290,8 @@ export async function verificarRegistro(
 ) {
   try {
     const empleado = await getEmpleadoByEmail(email);
+    await verificarLicenciaParaFichaje(empleado.organization_id);
+
     const pending = await consumirChallenge(challengeId, empleado.id, 'registration');
     const { rpID, origin } = getWebAuthnConfig();
 
@@ -234,6 +311,7 @@ export async function verificarRegistro(
     const supabase = getSupabaseAdmin();
     const { error: insertError } = await supabase.from('credenciales_biometricas').insert({
       empleado_id: empleado.id,
+      organization_id: empleado.organization_id ?? null,
       credential_id: credential.id,
       public_key: JSON.stringify(Array.from(credential.publicKey)),
       counter: credential.counter,
@@ -275,6 +353,8 @@ export async function iniciarFichajeConQR(empleadoId: string, qrRaw: string) {
   }
 
   const empleado = await getEmpleadoById(empleadoId);
+  await verificarLicenciaParaFichaje(empleado.organization_id);
+
   const supabase = getSupabaseAdmin();
 
   const { data: credentials, error: credError } = await supabase
@@ -290,7 +370,7 @@ export async function iniciarFichajeConQR(empleadoId: string, qrRaw: string) {
   const tokenNormalizado = extractedToken.toLowerCase();
   const { data: qrValido, error: qrError } = await supabase
     .from('qr_tokens_dinamicos')
-    .select('id, sucursal_id, sucursales(id, nombre)')
+    .select('id, sucursal_id, organization_id, sucursales(id, nombre, organization_id)')
     .eq('token', tokenNormalizado)
     .is('consumed_at', null)
     .gt('expires_at', nowIso)
@@ -301,6 +381,13 @@ export async function iniciarFichajeConQR(empleadoId: string, qrRaw: string) {
   }
 
   const sucursalObj = qrValido.sucursales as any;
+  const qrOrgId = qrValido.organization_id ?? sucursalObj?.organization_id ?? null;
+
+  // Aislamiento multi-tenant: impedir que un empleado fiche en el kiosco de otra empresa
+  if (empleado.organization_id && qrOrgId && empleado.organization_id !== qrOrgId) {
+    throw new Error('Este código QR pertenece a otra organización.');
+  }
+
   const sucursalId = qrValido.sucursal_id;
   const sucursalNombre = sucursalObj?.nombre || 'Sucursal';
 
@@ -337,6 +424,8 @@ export async function confirmarFichajeConQR(
 ): Promise<ActionResult> {
   try {
     const empleado = await getEmpleadoById(empleadoId);
+    await verificarLicenciaParaFichaje(empleado.organization_id);
+
     const responseId = (response as { id?: unknown } | null)?.id;
     if (typeof responseId !== 'string' || !responseId) {
       throw new Error('Identificador biométrico inválido.');
@@ -379,9 +468,13 @@ export async function confirmarFichajeConQR(
 
     const { data: suc } = await supabase
       .from('sucursales')
-      .select('nombre')
+      .select('nombre, organization_id')
       .eq('id', sucursalId)
       .maybeSingle();
+
+    if (empleado.organization_id && suc?.organization_id && empleado.organization_id !== suc.organization_id) {
+      return { success: false, error: 'La sucursal no pertenece a tu organización.' };
+    }
 
     if (tipoFichaje !== 'entrada' && tipoFichaje !== 'salida') {
       return { success: false, error: 'Tipo de marcación inválido.' };
@@ -400,7 +493,6 @@ export async function confirmarFichajeConQR(
     if (ultimaMarcaReciente) {
       const diffMs = now.getTime() - new Date(ultimaMarcaReciente.hora_registro).getTime();
 
-      // Anti-rebote general (mínimo 15 segundos entre cualquier marcación del mismo colaborador)
       if (diffMs < 15_000) {
         const faltan = Math.max(1, Math.ceil((15_000 - diffMs) / 1000));
         return {
@@ -409,7 +501,6 @@ export async function confirmarFichajeConQR(
         };
       }
 
-      // Control de repetición del mismo movimiento (mínimo 60 segundos entre marcas iguales, ej. salida-salida)
       if (String(ultimaMarcaReciente.tipo).toLowerCase() === tipoFinal && diffMs < 60_000) {
         const segundosFaltantes = Math.max(1, Math.ceil((60_000 - diffMs) / 1000));
         return {
@@ -443,6 +534,7 @@ export async function confirmarFichajeConQR(
     const { error: fichajeError } = await supabase.from('fichajes').insert({
       empleado_id: empleado.id,
       sucursal_id: sucursalId,
+      organization_id: empleado.organization_id ?? suc?.organization_id ?? null,
       tipo: tipoFinal,
       hora_registro: now.toISOString(),
     });
@@ -466,9 +558,10 @@ export async function confirmarFichajeConQR(
   }
 }
 
-
 export async function iniciarRecuperacionSesionColaborador(email: string) {
   const empleado = await getEmpleadoByEmail(email);
+  await verificarLicenciaParaFichaje(empleado.organization_id);
+
   const supabase = getSupabaseAdmin();
 
   const { data: credentials, error } = await supabase
@@ -507,6 +600,8 @@ export async function verificarRecuperacionSesionColaborador(
 ) {
   try {
     const empleado = await getEmpleadoById(empleadoId);
+    await verificarLicenciaParaFichaje(empleado.organization_id);
+
     const responseId = (response as { id?: unknown } | null)?.id;
     if (typeof responseId !== 'string' || !responseId) {
       throw new Error('Identificador biométrico inválido.');
@@ -568,7 +663,6 @@ export async function verificarRecuperacionSesionColaborador(
   }
 }
 
-
 export async function sincronizarMarcaOfflineQR(payload: {
   empleadoId: string;
   qrRaw: string;
@@ -592,6 +686,8 @@ export async function sincronizarMarcaOfflineQR(payload: {
     }
 
     const empleado = await getEmpleadoById(payload.empleadoId);
+    await verificarLicenciaParaFichaje(empleado.organization_id);
+
     const supabase = getSupabaseAdmin();
 
     const { data: credentials } = await supabase
@@ -606,15 +702,19 @@ export async function sincronizarMarcaOfflineQR(payload: {
     const nowIso = new Date().toISOString();
     const tokenNorm = extractedToken.toLowerCase();
 
-    // Buscar el token emitido originalmente por el kiosco (puede haber vencido por TTL de 60s mientras estuvo sin red)
     const { data: qrRow } = await supabase
       .from('qr_tokens_dinamicos')
-      .select('id, sucursal_id, consumed_at, consumed_by, sucursales(nombre)')
+      .select('id, sucursal_id, organization_id, consumed_at, consumed_by, sucursales(nombre, organization_id)')
       .eq('token', tokenNorm)
       .maybeSingle();
 
     if (!qrRow) {
       return { success: false, mensaje: 'El código QR escaneado sin conexión no pertenece a ninguna terminal válida.' };
+    }
+
+    const qrOrgId = qrRow.organization_id ?? (qrRow.sucursales as any)?.organization_id ?? null;
+    if (empleado.organization_id && qrOrgId && empleado.organization_id !== qrOrgId) {
+      return { success: false, mensaje: 'El código QR escaneado pertenece a otra organización.' };
     }
 
     if (qrRow.consumed_at && qrRow.consumed_by !== empleado.id) {
@@ -643,6 +743,7 @@ export async function sincronizarMarcaOfflineQR(payload: {
     const { error: insertErr } = await supabase.from('fichajes').insert({
       empleado_id: empleado.id,
       sucursal_id: sucursalId,
+      organization_id: empleado.organization_id ?? qrOrgId ?? null,
       tipo: payload.tipoFichaje === 'salida' ? 'salida' : 'entrada',
       hora_registro: fechaMarca.toISOString(),
     });
@@ -668,7 +769,6 @@ export async function sincronizarMarcaOfflineQR(payload: {
     };
   }
 }
-
 
 export interface MovimientoColaboradorLectura {
   id: string;

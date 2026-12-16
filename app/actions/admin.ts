@@ -2,6 +2,7 @@
 
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { normalizeEmail, normalizeName, sha256Hex } from '@/lib/validators';
+import type { OrganizacionLicencia } from '@/components/GuardiaLicencia';
 
 export interface AdminSession {
   id: string;
@@ -9,6 +10,7 @@ export interface AdminSession {
   email: string;
   rol: 'superadmin' | 'administrativo' | 'supervisor';
   sucursal_id: number | null;
+  organization_id: string | null;
 }
 
 export async function autenticarAdmin(identificador: string, pin: string): Promise<AdminSession> {
@@ -28,6 +30,7 @@ export async function autenticarAdmin(identificador: string, pin: string): Promi
       email: 'admin@sistema.local',
       rol: 'superadmin',
       sucursal_id: null,
+      organization_id: null,
     };
   }
 
@@ -38,7 +41,7 @@ export async function autenticarAdmin(identificador: string, pin: string): Promi
 
   const { data: user, error } = await supabase
     .from('usuarios_admin')
-    .select('id, nombre, email, rol, sucursal_id, activo, pin_hash')
+    .select('id, nombre, email, rol, sucursal_id, activo, pin_hash, organization_id')
     .eq('email', cleanId)
     .maybeSingle();
 
@@ -52,31 +55,102 @@ export async function autenticarAdmin(identificador: string, pin: string): Promi
     email: user.email,
     rol: user.rol as AdminSession['rol'],
     sucursal_id: user.sucursal_id,
+    organization_id: user.organization_id ?? null,
   };
 }
 
-async function verificarAutorizacion(credenciales: { identificador: string; pin: string }, requiereSuperadmin = false) {
+async function obtenerOrganizacionSiAplica(organizationId: string | null): Promise<OrganizacionLicencia | null> {
+  if (!organizationId) return null;
+  const supabase = getSupabaseAdmin();
+  const { data: org, error } = await supabase
+    .from('organizaciones')
+    .select('id, nombre, slug, license_status, expires_at, max_sucursales, max_empleados')
+    .eq('id', organizationId)
+    .maybeSingle();
+
+  if (error || !org) {
+    throw new Error('No se encontró la organización asociada a este usuario.');
+  }
+  return org as OrganizacionLicencia;
+}
+
+function exigirPanelHabilitado(org: OrganizacionLicencia | null) {
+  if (!org) return; // Superadmin global sin tenant fijo
+  if (org.license_status === 'suspended') {
+    throw new Error('Licencia suspendida. Regularizá el abono para operar el panel.');
+  }
+  if (org.license_status === 'grace_period') {
+    throw new Error('Licencia en período de gracia. El panel administrativo está pausado hasta regularizar el pago.');
+  }
+  if (new Date(org.expires_at).getTime() <= Date.now()) {
+    throw new Error('La licencia de esta organización se encuentra vencida.');
+  }
+}
+
+async function verificarAutorizacion(
+  credenciales: { identificador: string; pin: string },
+  opciones: { requiereSuperadmin?: boolean; validarLicenciaActiva?: boolean } = {}
+) {
   const session = await autenticarAdmin(credenciales.identificador, credenciales.pin);
-  if (requiereSuperadmin && session.rol !== 'superadmin') {
+  if (opciones.requiereSuperadmin && session.rol !== 'superadmin') {
     throw new Error('Operación restringida a Superadmin.');
   }
-  return session;
+  const organizacion = await obtenerOrganizacionSiAplica(session.organization_id);
+  if (opciones.validarLicenciaActiva !== false) {
+    exigirPanelHabilitado(organizacion);
+  }
+  return { session, organizacion };
 }
 
 export async function obtenerDatosAdministrativos(
   credenciales: { identificador: string; pin: string },
   filtros?: { fechaDesde?: string; fechaHasta?: string; sucursalId?: string }
 ) {
-  const session = await verificarAutorizacion(credenciales);
+  const { session, organizacion } = await verificarAutorizacion(credenciales, {
+    validarLicenciaActiva: false,
+  });
+
+  const panelBloqueado =
+    organizacion !== null &&
+    (organizacion.license_status !== 'active' ||
+      new Date(organizacion.expires_at).getTime() <= Date.now());
+
+  if (panelBloqueado) {
+    return {
+      session,
+      organizacion,
+      sucursales: [],
+      empleados: [],
+      fichajes: [],
+      usuariosAdmin: [],
+    };
+  }
+
   const supabase = getSupabaseAdmin();
+  const orgId = session.organization_id;
+
+  let querySucursales = supabase
+    .from('sucursales')
+    .select('id, nombre, kiosk_key, organization_id, is_active')
+    .order('id', { ascending: true });
+
+  let queryEmpleados = supabase
+    .from('empleados')
+    .select('*, sucursales(nombre), credenciales_biometricas(id)')
+    .order('nombre', { ascending: true });
 
   let queryFichajes = supabase
     .from('fichajes')
-    .select('id, tipo, hora_registro, empleado_id, sucursal_id, sucursales(nombre), empleados(nombre, email, sucursal_id, sucursales(nombre))')
+    .select('id, tipo, hora_registro, empleado_id, sucursal_id, organization_id, sucursales(nombre), empleados(nombre, email, sucursal_id, sucursales(nombre))')
     .order('hora_registro', { ascending: false })
     .limit(10000);
 
-  // Límites exactos en horario de Argentina (UTC-3)
+  if (orgId) {
+    querySucursales = querySucursales.eq('organization_id', orgId);
+    queryEmpleados = queryEmpleados.eq('organization_id', orgId);
+    queryFichajes = queryFichajes.eq('organization_id', orgId);
+  }
+
   if (filtros?.fechaDesde) {
     queryFichajes = queryFichajes.gte('hora_registro', `${filtros.fechaDesde}T00:00:00.000-03:00`);
   }
@@ -84,18 +158,21 @@ export async function obtenerDatosAdministrativos(
     queryFichajes = queryFichajes.lte('hora_registro', `${filtros.fechaHasta}T23:59:59.999-03:00`);
   }
 
+  let queryAdmins = supabase
+    .from('usuarios_admin')
+    .select('id, nombre, email, rol, sucursal_id, activo, created_at, organization_id, sucursales(nombre)')
+    .order('created_at', { ascending: false });
+
+  if (orgId) {
+    queryAdmins = queryAdmins.eq('organization_id', orgId);
+  }
+
   const [sucursalesRes, empleadosRes, fichajesRes, adminsRes] = await Promise.all([
-    supabase.from('sucursales').select('id, nombre, kiosk_key').order('id', { ascending: true }),
-    supabase
-      .from('empleados')
-      .select('*, sucursales(nombre), credenciales_biometricas(id)')
-      .order('nombre', { ascending: true }),
+    querySucursales,
+    queryEmpleados,
     queryFichajes,
-    session.rol === 'superadmin'
-      ? supabase
-          .from('usuarios_admin')
-          .select('id, nombre, email, rol, sucursal_id, activo, created_at, sucursales(nombre)')
-          .order('created_at', { ascending: false })
+    session.rol === 'superadmin' || session.rol === 'administrativo'
+      ? queryAdmins
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -120,6 +197,7 @@ export async function obtenerDatosAdministrativos(
 
   return {
     session,
+    organizacion,
     sucursales: sucursalesRes.data ?? [],
     empleados,
     fichajes,
@@ -134,28 +212,44 @@ export async function editarEmpleadoAdmin(
   empleadoId: string,
   datos: { nombre: string; email: string; telefono?: string | null; sucursalId: number | null }
 ) {
-  await verificarAutorizacion(credenciales);
+  const { session } = await verificarAutorizacion(credenciales);
   const nombre = normalizeName(datos.nombre);
   const email = normalizeEmail(datos.email);
   const telefonoLimpio = String(datos.telefono ?? '').trim() || null;
   const sucursalId = datos.sucursalId ? Number(datos.sucursalId) : null;
 
   const supabase = getSupabaseAdmin();
-  let { error } = await supabase
+
+  let updateQuery = supabase
     .from('empleados')
     .update({ nombre, email, telefono: telefonoLimpio, sucursal_id: sucursalId })
     .eq('id', empleadoId);
 
+  if (session.organization_id) {
+    updateQuery = updateQuery.eq('organization_id', session.organization_id);
+  }
+
+  let { error } = await updateQuery;
+
   if (error && /column.*telefono.*does not exist/i.test(error.message)) {
-    const retryCel = await supabase
+    let retryCelQuery = supabase
       .from('empleados')
       .update({ nombre, email, celular: telefonoLimpio, sucursal_id: sucursalId })
       .eq('id', empleadoId);
+    if (session.organization_id) {
+      retryCelQuery = retryCelQuery.eq('organization_id', session.organization_id);
+    }
+    const retryCel = await retryCelQuery;
+
     if (retryCel.error && /column.*celular.*does not exist/i.test(retryCel.error.message)) {
-      const retryPlain = await supabase
+      let retryPlainQuery = supabase
         .from('empleados')
         .update({ nombre, email, sucursal_id: sucursalId })
         .eq('id', empleadoId);
+      if (session.organization_id) {
+        retryPlainQuery = retryPlainQuery.eq('organization_id', session.organization_id);
+      }
+      const retryPlain = await retryPlainQuery;
       error = retryPlain.error;
     } else {
       error = retryCel.error;
@@ -173,9 +267,13 @@ export async function eliminarEmpleadoAdmin(
   credenciales: { identificador: string; pin: string },
   empleadoId: string
 ) {
-  await verificarAutorizacion(credenciales);
+  const { session } = await verificarAutorizacion(credenciales);
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase.from('empleados').delete().eq('id', empleadoId);
+  let query = supabase.from('empleados').delete().eq('id', empleadoId);
+  if (session.organization_id) {
+    query = query.eq('organization_id', session.organization_id);
+  }
+  const { error } = await query;
   if (error) throw new Error('No se pudo eliminar el empleado: ' + error.message);
   return { success: true };
 }
@@ -186,7 +284,11 @@ export async function crearUsuarioAdmin(
   credenciales: { identificador: string; pin: string },
   datos: { nombre: string; email: string; pinNuevo: string; rol: string; sucursalId: string }
 ) {
-  await verificarAutorizacion(credenciales, true);
+  const { session } = await verificarAutorizacion(credenciales);
+  if (session.rol !== 'superadmin' && session.rol !== 'administrativo') {
+    throw new Error('No tenés permisos para crear usuarios administrativos.');
+  }
+
   const nombre = normalizeName(datos.nombre);
   const email = normalizeEmail(datos.email);
   const pinNuevo = String(datos.pinNuevo ?? '').trim();
@@ -195,9 +297,12 @@ export async function crearUsuarioAdmin(
     throw new Error('El PIN debe tener entre 4 y 8 dígitos.');
   }
 
-  const rolValido = ['superadmin', 'administrativo', 'supervisor'].includes(datos.rol)
-    ? datos.rol
-    : 'administrativo';
+  const rolesPermitidos =
+    session.organization_id === null
+      ? ['superadmin', 'administrativo', 'supervisor']
+      : ['administrativo', 'supervisor'];
+
+  const rolValido = rolesPermitidos.includes(datos.rol) ? datos.rol : 'administrativo';
 
   const pinHash = await sha256Hex(pinNuevo);
   const sucursalId = datos.sucursalId && datos.sucursalId !== 'TODAS' ? Number(datos.sucursalId) : null;
@@ -210,6 +315,7 @@ export async function crearUsuarioAdmin(
     rol: rolValido,
     sucursal_id: sucursalId,
     activo: true,
+    organization_id: session.organization_id,
   });
 
   if (error) {
@@ -224,11 +330,17 @@ export async function actualizarUsuarioAdmin(
   id: string,
   datos: { nombre: string; rol: string; sucursalId: string; activo: boolean; pinNuevo?: string }
 ) {
-  await verificarAutorizacion(credenciales, true);
+  const { session } = await verificarAutorizacion(credenciales);
+  if (session.rol !== 'superadmin' && session.rol !== 'administrativo') {
+    throw new Error('No tenés permisos para editar usuarios administrativos.');
+  }
+
   const nombre = normalizeName(datos.nombre);
-  const rolValido = ['superadmin', 'administrativo', 'supervisor'].includes(datos.rol)
-    ? datos.rol
-    : 'administrativo';
+  const rolesPermitidos =
+    session.organization_id === null
+      ? ['superadmin', 'administrativo', 'supervisor']
+      : ['administrativo', 'supervisor'];
+  const rolValido = rolesPermitidos.includes(datos.rol) ? datos.rol : 'administrativo';
   const sucursalId = datos.sucursalId && datos.sucursalId !== 'TODAS' ? Number(datos.sucursalId) : null;
 
   const updatePayload: Record<string, unknown> = {
@@ -245,15 +357,26 @@ export async function actualizarUsuarioAdmin(
   }
 
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase.from('usuarios_admin').update(updatePayload).eq('id', id);
+  let query = supabase.from('usuarios_admin').update(updatePayload).eq('id', id);
+  if (session.organization_id) {
+    query = query.eq('organization_id', session.organization_id);
+  }
+  const { error } = await query;
   if (error) throw new Error('Error actualizando usuario: ' + error.message);
   return { success: true };
 }
 
 export async function eliminarUsuarioAdmin(credenciales: { identificador: string; pin: string }, id: string) {
-  await verificarAutorizacion(credenciales, true);
+  const { session } = await verificarAutorizacion(credenciales);
+  if (session.rol !== 'superadmin' && session.rol !== 'administrativo') {
+    throw new Error('No tenés permisos para eliminar usuarios administrativos.');
+  }
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase.from('usuarios_admin').delete().eq('id', id);
+  let query = supabase.from('usuarios_admin').delete().eq('id', id);
+  if (session.organization_id) {
+    query = query.eq('organization_id', session.organization_id);
+  }
+  const { error } = await query;
   if (error) throw new Error('Error eliminando usuario: ' + error.message);
   return { success: true };
 }
@@ -265,20 +388,22 @@ export async function crearSucursalAdmin(
   nombre: string,
   codigoSeguridadAdmin?: string
 ) {
-  // Alta de sucursal restringida a superadmin + validación de código de seguridad operativo
-  const session = await verificarAutorizacion(credenciales, true);
+  const { session, organizacion } = await verificarAutorizacion(credenciales);
+  if (session.rol !== 'superadmin' && session.rol !== 'administrativo') {
+    throw new Error('No tenés permisos para dar de alta sucursales.');
+  }
+
   const cleanName = normalizeName(nombre);
 
-  const requiredBranchCode = (process.env.BRANCH_CREATE_CODE || '').trim();
-  const providedCode = String(codigoSeguridadAdmin ?? '').trim();
+  if (session.organization_id === null) {
+    const requiredBranchCode = (process.env.BRANCH_CREATE_CODE || '').trim();
+    const providedCode = String(codigoSeguridadAdmin ?? '').trim();
 
-  if (requiredBranchCode) {
-    if (!providedCode || providedCode !== requiredBranchCode) {
-      throw new Error('Código de seguridad para alta de sucursal inválido.');
-    }
-  } else {
-    // Si no está configurada BRANCH_CREATE_CODE en entorno, exigir un código explícito de al menos 6 caracteres
-    if (providedCode.length < 6) {
+    if (requiredBranchCode) {
+      if (!providedCode || providedCode !== requiredBranchCode) {
+        throw new Error('Código de seguridad para alta de sucursal inválido.');
+      }
+    } else if (providedCode.length < 6) {
       throw new Error(
         'Ingresá un código de seguridad de al menos 6 caracteres para autorizar el alta de la sucursal.'
       );
@@ -287,13 +412,26 @@ export async function crearSucursalAdmin(
 
   const supabase = getSupabaseAdmin();
 
-  // Evitar altas duplicadas por nombre normalizado (case-insensitive)
-  const { data: existentes } = await supabase.from('sucursales').select('id, nombre');
+  let dupQuery = supabase.from('sucursales').select('id, nombre, is_active');
+  if (session.organization_id) {
+    dupQuery = dupQuery.eq('organization_id', session.organization_id);
+  }
+  const { data: existentes } = await dupQuery;
+
   const duplicada = (existentes ?? []).some(
     (s: any) => String(s.nombre || '').trim().toLowerCase() === cleanName.toLowerCase()
   );
   if (duplicada) {
     throw new Error('Ya existe una sucursal registrada con ese nombre.');
+  }
+
+  if (organizacion) {
+    const activas = (existentes ?? []).filter((s: any) => s.is_active !== false).length;
+    if (activas >= organizacion.max_sucursales) {
+      throw new Error(
+        `Alcanzaste el tope de ${organizacion.max_sucursales} sucursal(es) activa(s) de tu plan. Solicitá una ampliación para agregar más.`
+      );
+    }
   }
 
   const kioskBytes = new Uint8Array(12);
@@ -304,7 +442,12 @@ export async function crearSucursalAdmin(
 
   const { data: creada, error } = await supabase
     .from('sucursales')
-    .insert({ nombre: cleanName, kiosk_key: kioskKey })
+    .insert({
+      nombre: cleanName,
+      kiosk_key: kioskKey,
+      organization_id: session.organization_id,
+      is_active: true,
+    })
     .select('id, nombre, kiosk_key')
     .single();
 
@@ -317,14 +460,19 @@ export async function editarSucursalAdmin(
   sucursalId: number,
   nombre: string
 ) {
-  await verificarAutorizacion(credenciales);
+  const { session } = await verificarAutorizacion(credenciales);
   const cleanId = Number(sucursalId);
   if (!cleanId) throw new Error('Sucursal inválida.');
   const cleanName = normalizeName(nombre);
 
   const supabase = getSupabaseAdmin();
 
-  const { data: existentes } = await supabase.from('sucursales').select('id, nombre');
+  let dupQuery = supabase.from('sucursales').select('id, nombre');
+  if (session.organization_id) {
+    dupQuery = dupQuery.eq('organization_id', session.organization_id);
+  }
+  const { data: existentes } = await dupQuery;
+
   const duplicada = (existentes ?? []).some(
     (s: any) =>
       Number(s.id) !== cleanId &&
@@ -334,11 +482,15 @@ export async function editarSucursalAdmin(
     throw new Error('Ya existe otra sucursal registrada con ese nombre.');
   }
 
-  const { error } = await supabase
+  let updateQuery = supabase
     .from('sucursales')
     .update({ nombre: cleanName })
     .eq('id', cleanId);
+  if (session.organization_id) {
+    updateQuery = updateQuery.eq('organization_id', session.organization_id);
+  }
 
+  const { error } = await updateQuery;
   if (error) throw new Error('No se pudo actualizar la sucursal: ' + error.message);
   return { success: true };
 }
@@ -347,20 +499,31 @@ export async function eliminarSucursalAdmin(
   credenciales: { identificador: string; pin: string },
   sucursalId: number
 ) {
-  await verificarAutorizacion(credenciales, true);
+  const { session } = await verificarAutorizacion(credenciales);
+  if (session.rol !== 'superadmin' && session.rol !== 'administrativo') {
+    throw new Error('No tenés permisos para eliminar sucursales.');
+  }
   const cleanId = Number(sucursalId);
   if (!cleanId) throw new Error('Sucursal inválida.');
 
   const supabase = getSupabaseAdmin();
-  const { count: totalSucursales } = await supabase
+  let countQuery = supabase
     .from('sucursales')
     .select('id', { count: 'exact', head: true });
+  if (session.organization_id) {
+    countQuery = countQuery.eq('organization_id', session.organization_id);
+  }
+  const { count: totalSucursales } = await countQuery;
 
   if ((totalSucursales ?? 0) <= 1) {
     throw new Error('Debe quedar al menos una sucursal registrada en el sistema.');
   }
 
-  const { error } = await supabase.from('sucursales').delete().eq('id', cleanId);
+  let delQuery = supabase.from('sucursales').delete().eq('id', cleanId);
+  if (session.organization_id) {
+    delQuery = delQuery.eq('organization_id', session.organization_id);
+  }
+  const { error } = await delQuery;
   if (error) throw new Error('No se pudo eliminar la sucursal: ' + error.message);
   return { success: true };
 }
@@ -371,7 +534,7 @@ export async function generarCodigoSucursalAdmin(
   maxUsos = 10,
   diasValidez = 7
 ) {
-  await verificarAutorizacion(credenciales);
+  const { session } = await verificarAutorizacion(credenciales);
   if (!sucursalId) throw new Error('Seleccioná una sucursal.');
 
   const usosLimitados = Math.min(200, Math.max(1, Number(maxUsos) || 10));
@@ -384,8 +547,19 @@ export async function generarCodigoSucursalAdmin(
   const expiresAt = new Date(Date.now() + diasLimitados * 24 * 60 * 60 * 1000).toISOString();
 
   const supabase = getSupabaseAdmin();
+  const { data: sucRow } = await supabase
+    .from('sucursales')
+    .select('id, organization_id')
+    .eq('id', Number(sucursalId))
+    .maybeSingle();
+
+  if (!sucRow || (session.organization_id && sucRow.organization_id !== session.organization_id)) {
+    throw new Error('La sucursal seleccionada no pertenece a tu organización.');
+  }
+
   const { error } = await supabase.from('codigos_alta_sucursal').insert({
     sucursal_id: Number(sucursalId),
+    organization_id: sucRow.organization_id,
     codigo_hash: codigoHash,
     expires_at: expiresAt,
     max_usos: usosLimitados,
@@ -398,9 +572,13 @@ export async function generarCodigoSucursalAdmin(
 }
 
 export async function resetearPasskeyEmpleado(credenciales: { identificador: string; pin: string }, empleadoId: string) {
-  await verificarAutorizacion(credenciales);
+  const { session } = await verificarAutorizacion(credenciales);
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase.from('credenciales_biometricas').delete().eq('empleado_id', empleadoId);
+  let query = supabase.from('credenciales_biometricas').delete().eq('empleado_id', empleadoId);
+  if (session.organization_id) {
+    query = query.eq('organization_id', session.organization_id);
+  }
+  const { error } = await query;
   if (error) throw new Error(error.message);
   return { success: true };
 }
@@ -411,10 +589,9 @@ export async function registrarFichajeManualAdmin(
   tipo: 'entrada' | 'salida',
   fechaHoraLocal: string
 ) {
-  await verificarAutorizacion(credenciales);
+  const { session } = await verificarAutorizacion(credenciales);
   const supabase = getSupabaseAdmin();
 
-  // Interpretar el input datetime-local (YYYY-MM-DDTHH:mm) explícitamente en horario Argentina (-03:00)
   const cleanFecha = String(fechaHoraLocal ?? '').trim();
   const isoArgentina = cleanFecha.includes('Z') || /[+-]\d{2}:\d{2}$/.test(cleanFecha)
     ? new Date(cleanFecha).toISOString()
@@ -422,13 +599,18 @@ export async function registrarFichajeManualAdmin(
 
   const { data: empRow } = await supabase
     .from('empleados')
-    .select('sucursal_id')
+    .select('sucursal_id, organization_id')
     .eq('id', empleadoId)
     .maybeSingle();
 
+  if (!empRow || (session.organization_id && empRow.organization_id !== session.organization_id)) {
+    throw new Error('El colaborador no pertenece a tu organización.');
+  }
+
   const { error } = await supabase.from('fichajes').insert({
     empleado_id: empleadoId,
-    sucursal_id: empRow?.sucursal_id ?? null,
+    sucursal_id: empRow.sucursal_id ?? null,
+    organization_id: empRow.organization_id,
     tipo,
     hora_registro: isoArgentina,
   });
@@ -440,16 +622,20 @@ export async function regenerarKioskKeySucursalAdmin(
   credenciales: { identificador: string; pin: string },
   sucursalId: number
 ) {
-  await verificarAutorizacion(credenciales);
+  const { session } = await verificarAutorizacion(credenciales);
   const randomBytes = new Uint8Array(12);
   crypto.getRandomValues(randomBytes);
   const nuevoToken = Array.from(randomBytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
   const supabase = getSupabaseAdmin();
-  const { error } = await supabase
+  let query = supabase
     .from('sucursales')
     .update({ kiosk_key: nuevoToken.slice(0, 16) })
     .eq('id', sucursalId);
+  if (session.organization_id) {
+    query = query.eq('organization_id', session.organization_id);
+  }
+  const { error } = await query;
 
   if (error) throw new Error('No se pudo regenerar el QR: ' + error.message);
   return { kioskKey: nuevoToken.slice(0, 16) };

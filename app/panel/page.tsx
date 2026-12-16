@@ -8,6 +8,7 @@ import { RegistrosTab } from '@/components/panel/RegistrosTab';
 import { SucursalesEmpleadosTab } from '@/components/panel/SucursalesEmpleadosTab';
 import { UsuariosAdminTab } from '@/components/panel/UsuariosAdminTab';
 import { AyudaYDemoButtons } from '@/components/AyudaYDemo';
+import { GuardiaLicencia, type OrganizacionLicencia } from '@/components/GuardiaLicencia';
 
 type TabKey = 'reportes' | 'registros' | 'sucursales' | 'admins';
 
@@ -24,6 +25,7 @@ export default function PanelAdministrativo() {
   const [identificador, setIdentificador] = useState('');
   const [pin, setPin] = useState('');
   const [session, setSession] = useState<AdminSession | null>(null);
+  const [organizacion, setOrganizacion] = useState<OrganizacionLicencia | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<TabKey>('reportes');
 
@@ -42,6 +44,13 @@ export default function PanelAdministrativo() {
 
   const [isPending, startTransition] = useTransition();
 
+  const cerrarSesion = () => {
+    setSession(null);
+    setOrganizacion(null);
+    setDatos(null);
+    setPin('');
+  };
+
   const cargarDatos = (customDesde = fechaDesde, customHasta = fechaHasta, customSuc = sucursalFiltro) => {
     startTransition(async () => {
       try {
@@ -51,6 +60,7 @@ export default function PanelAdministrativo() {
           { fechaDesde: customDesde, fechaHasta: customHasta, sucursalId: customSuc }
         );
         setSession(res.session);
+        setOrganizacion(res.organizacion ?? null);
         setDatos({
           sucursales: res.sucursales,
           empleados: res.empleados,
@@ -133,182 +143,182 @@ export default function PanelAdministrativo() {
 
   return (
     <main className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white print:border-none">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 md:px-8">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold tracking-wider text-white">
-              AM
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-semibold text-slate-900">Gestión de Asistencia</h1>
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium capitalize text-slate-700 ring-1 ring-inset ring-slate-300/60">
-                  {session.rol}
-                </span>
+      <GuardiaLicencia org={organizacion} modo="admin" onCerrarSesion={cerrarSesion}>
+        <header className="border-b border-slate-200 bg-white print:border-none">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 md:px-8">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold tracking-wider text-white">
+                AM
               </div>
-              <p className="text-xs text-slate-500">{session.nombre}</p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-base font-semibold text-slate-900">
+                    {organizacion ? organizacion.nombre : 'Gestión de Asistencia'}
+                  </h1>
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium capitalize text-slate-700 ring-1 ring-inset ring-slate-300/60">
+                    {session.rol}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">{session.nombre}</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 print:hidden">
+              <Link
+                href="/operador"
+                className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+              >
+                Monitor En Vivo
+              </Link>
+              <AyudaYDemoButtons />
+              <button
+                onClick={() => cargarDatos()}
+                disabled={isPending}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {isPending ? 'Actualizando...' : 'Sincronizar'}
+              </button>
+              <button
+                onClick={cerrarSesion}
+                className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+              >
+                Cerrar Sesión
+              </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 print:hidden">
-            <Link
-              href="/operador"
-              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
-            >
-              Monitor En Vivo
-            </Link>
-            <AyudaYDemoButtons />
-            <button
-              onClick={() => cargarDatos()}
-              disabled={isPending}
-              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              {isPending ? 'Actualizando...' : 'Sincronizar'}
-            </button>
-            <button
-              onClick={() => {
-                setSession(null);
-                setDatos(null);
-                setPin('');
-              }}
-              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
-            >
-              Cerrar Sesión
-            </button>
-          </div>
-        </div>
-
-        <div className="mx-auto max-w-6xl px-4 md:px-8 print:hidden">
-          <nav className="-mb-px flex space-x-6 overflow-x-auto">
-            <button
-              onClick={() => setTab('reportes')}
-              className={`whitespace-nowrap border-b-2 py-3 text-xs font-semibold transition-colors ${
-                tab === 'reportes'
-                  ? 'border-slate-900 text-slate-900'
-                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
-              }`}
-            >
-              Informes y Horas
-            </button>
-            <button
-              onClick={() => setTab('registros')}
-              className={`whitespace-nowrap border-b-2 py-3 text-xs font-semibold transition-colors ${
-                tab === 'registros'
-                  ? 'border-slate-900 text-slate-900'
-                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
-              }`}
-            >
-              Registro de Marcas ({datos.fichajes.length})
-            </button>
-            <button
-              onClick={() => setTab('sucursales')}
-              className={`whitespace-nowrap border-b-2 py-3 text-xs font-semibold transition-colors ${
-                tab === 'sucursales'
-                  ? 'border-slate-900 text-slate-900'
-                  : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
-              }`}
-            >
-              Personal y Sucursales ({datos.empleados.length})
-            </button>
-            {session.rol === 'superadmin' && (
+          <div className="mx-auto max-w-6xl px-4 md:px-8 print:hidden">
+            <nav className="-mb-px flex space-x-6 overflow-x-auto">
               <button
-                onClick={() => setTab('admins')}
+                onClick={() => setTab('reportes')}
                 className={`whitespace-nowrap border-b-2 py-3 text-xs font-semibold transition-colors ${
-                  tab === 'admins'
+                  tab === 'reportes'
                     ? 'border-slate-900 text-slate-900'
                     : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
                 }`}
               >
-                Operadores Administrativos
+                Informes y Horas
               </button>
-            )}
-          </nav>
-        </div>
-      </header>
-
-      <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8">
-        <div className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-4 print:hidden">
-          <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha desde</label>
-            <input
-              type="date"
-              value={fechaDesde}
-              onChange={(e) => {
-                setFechaDesde(e.target.value);
-                cargarDatos(e.target.value, fechaHasta, sucursalFiltro);
-              }}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha hasta</label>
-            <input
-              type="date"
-              value={fechaHasta}
-              onChange={(e) => {
-                setFechaHasta(e.target.value);
-                cargarDatos(fechaDesde, e.target.value, sucursalFiltro);
-              }}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
-            />
-          </div>
-          {!session.sucursal_id && (
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 mb-1">Sucursal</label>
-              <select
-                value={sucursalFiltro}
-                onChange={(e) => {
-                  setSucursalFiltro(e.target.value);
-                  cargarDatos(fechaDesde, fechaHasta, e.target.value);
-                }}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 bg-white focus:border-slate-900 focus:outline-none"
+              <button
+                onClick={() => setTab('registros')}
+                className={`whitespace-nowrap border-b-2 py-3 text-xs font-semibold transition-colors ${
+                  tab === 'registros'
+                    ? 'border-slate-900 text-slate-900'
+                    : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                }`}
               >
-                <option value="TODAS">Todas las sucursales</option>
-                {datos.sucursales.map((s) => (
-                  <option key={s.id} value={String(s.id)}>
-                    {s.nombre}
-                  </option>
-                ))}
-              </select>
+                Registro de Marcas ({datos.fichajes.length})
+              </button>
+              <button
+                onClick={() => setTab('sucursales')}
+                className={`whitespace-nowrap border-b-2 py-3 text-xs font-semibold transition-colors ${
+                  tab === 'sucursales'
+                    ? 'border-slate-900 text-slate-900'
+                    : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                }`}
+              >
+                Personal y Sucursales ({datos.empleados.length})
+              </button>
+              {(session.rol === 'superadmin' || session.rol === 'administrativo') && (
+                <button
+                  onClick={() => setTab('admins')}
+                  className={`whitespace-nowrap border-b-2 py-3 text-xs font-semibold transition-colors ${
+                    tab === 'admins'
+                      ? 'border-slate-900 text-slate-900'
+                      : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                  }`}
+                >
+                  Operadores Administrativos
+                </button>
+              )}
+            </nav>
+          </div>
+        </header>
+
+        <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8">
+          <div className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-4 print:hidden">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha desde</label>
+              <input
+                type="date"
+                value={fechaDesde}
+                onChange={(e) => {
+                  setFechaDesde(e.target.value);
+                  cargarDatos(e.target.value, fechaHasta, sucursalFiltro);
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
+              />
             </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha hasta</label>
+              <input
+                type="date"
+                value={fechaHasta}
+                onChange={(e) => {
+                  setFechaHasta(e.target.value);
+                  cargarDatos(fechaDesde, e.target.value, sucursalFiltro);
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
+              />
+            </div>
+            {!session.sucursal_id && (
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Sucursal</label>
+                <select
+                  value={sucursalFiltro}
+                  onChange={(e) => {
+                    setSucursalFiltro(e.target.value);
+                    cargarDatos(fechaDesde, fechaHasta, e.target.value);
+                  }}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 bg-white focus:border-slate-900 focus:outline-none"
+                >
+                  <option value="TODAS">Todas las sucursales</option>
+                  {datos.sucursales.map((s) => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {tab === 'reportes' && (
+            <ReportesTab
+              fichajes={datos.fichajes}
+              totalEmpleados={datos.empleados.length}
+              rangoFechas={{ desde: fechaDesde, hasta: fechaHasta }}
+            />
+          )}
+
+          {tab === 'registros' && (
+            <RegistrosTab
+              credenciales={{ identificador, pin }}
+              fichajes={datos.fichajes}
+              empleados={datos.empleados}
+              onRefresh={() => cargarDatos()}
+            />
+          )}
+
+          {tab === 'sucursales' && (
+            <SucursalesEmpleadosTab
+              credenciales={{ identificador, pin }}
+              sucursales={datos.sucursales}
+              empleados={datos.empleados}
+              onRefresh={() => cargarDatos()}
+            />
+          )}
+
+          {tab === 'admins' && (session.rol === 'superadmin' || session.rol === 'administrativo') && (
+            <UsuariosAdminTab
+              credenciales={{ identificador, pin }}
+              usuariosAdmin={datos.usuariosAdmin}
+              sucursales={datos.sucursales}
+              onRefresh={() => cargarDatos()}
+            />
           )}
         </div>
-
-        {tab === 'reportes' && (
-          <ReportesTab
-            fichajes={datos.fichajes}
-            totalEmpleados={datos.empleados.length}
-            rangoFechas={{ desde: fechaDesde, hasta: fechaHasta }}
-          />
-        )}
-
-        {tab === 'registros' && (
-          <RegistrosTab
-            credenciales={{ identificador, pin }}
-            fichajes={datos.fichajes}
-            empleados={datos.empleados}
-            onRefresh={() => cargarDatos()}
-          />
-        )}
-
-        {tab === 'sucursales' && (
-          <SucursalesEmpleadosTab
-            credenciales={{ identificador, pin }}
-            sucursales={datos.sucursales}
-            empleados={datos.empleados}
-            onRefresh={() => cargarDatos()}
-          />
-        )}
-
-        {tab === 'admins' && session.rol === 'superadmin' && (
-          <UsuariosAdminTab
-            credenciales={{ identificador, pin }}
-            usuariosAdmin={datos.usuariosAdmin}
-            sucursales={datos.sucursales}
-            onRefresh={() => cargarDatos()}
-          />
-        )}
-      </div>
+      </GuardiaLicencia>
     </main>
   );
 }

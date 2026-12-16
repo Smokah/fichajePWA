@@ -114,7 +114,7 @@ async function verificarAutorizacion(
 
 export async function obtenerDatosAdministrativos(
   credenciales: { identificador: string; pin: string },
-  filtros?: { fechaDesde?: string; fechaHasta?: string; sucursalId?: string }
+  filtros?: { fechaDesde?: string; fechaHasta?: string; sucursalId?: string; organizationIdFiltro?: string }
 ) {
   const { session, organizacion } = await verificarAutorizacion(credenciales, {
     validarLicenciaActiva: false,
@@ -129,6 +129,7 @@ export async function obtenerDatosAdministrativos(
     return {
       session,
       organizacion,
+      organizacionesDisponibles: [],
       sucursales: [],
       empleados: [],
       fichajes: [],
@@ -137,7 +138,34 @@ export async function obtenerDatosAdministrativos(
   }
 
   const supabase = getSupabaseAdmin();
-  const orgId = session.organization_id;
+
+  // Si es Superadmin global, también listamos las organizaciones para que pueda previsualizar el branding de cualquiera
+  let organizacionesDisponibles: OrganizacionLicencia[] = [];
+  let orgVisualizada: OrganizacionLicencia | null = organizacion;
+
+  if (session.organization_id === null) {
+    const { data: todasOrgs } = await supabase
+      .from('organizaciones')
+      .select('id, nombre, slug, plan_id, billing_cycle_days, license_status, expires_at, max_sucursales, max_empleados, branding, license_messages')
+      .order('nombre', { ascending: true });
+
+    organizacionesDisponibles = (todasOrgs ?? []).map((o: any) => ({
+      ...o,
+      branding: mergeBranding(o.branding),
+      license_messages: mergeLicenseMessages(o.license_messages),
+    }));
+
+    if (filtros?.organizationIdFiltro && filtros.organizationIdFiltro !== 'TODAS') {
+      orgVisualizada =
+        organizacionesDisponibles.find((o) => o.id === filtros.organizationIdFiltro) ?? null;
+    }
+  }
+
+  const orgIdEfectivo =
+    session.organization_id ??
+    (filtros?.organizationIdFiltro && filtros.organizationIdFiltro !== 'TODAS'
+      ? filtros.organizationIdFiltro
+      : null);
 
   let querySucursales = supabase
     .from('sucursales')
@@ -155,10 +183,10 @@ export async function obtenerDatosAdministrativos(
     .order('hora_registro', { ascending: false })
     .limit(10000);
 
-  if (orgId) {
-    querySucursales = querySucursales.eq('organization_id', orgId);
-    queryEmpleados = queryEmpleados.eq('organization_id', orgId);
-    queryFichajes = queryFichajes.eq('organization_id', orgId);
+  if (orgIdEfectivo) {
+    querySucursales = querySucursales.eq('organization_id', orgIdEfectivo);
+    queryEmpleados = queryEmpleados.eq('organization_id', orgIdEfectivo);
+    queryFichajes = queryFichajes.eq('organization_id', orgIdEfectivo);
   }
 
   if (filtros?.fechaDesde) {
@@ -173,8 +201,8 @@ export async function obtenerDatosAdministrativos(
     .select('id, nombre, email, rol, sucursal_id, activo, created_at, organization_id, sucursales(nombre)')
     .order('created_at', { ascending: false });
 
-  if (orgId) {
-    queryAdmins = queryAdmins.eq('organization_id', orgId);
+  if (orgIdEfectivo) {
+    queryAdmins = queryAdmins.eq('organization_id', orgIdEfectivo);
   }
 
   const [sucursalesRes, empleadosRes, fichajesRes, adminsRes] = await Promise.all([
@@ -207,7 +235,8 @@ export async function obtenerDatosAdministrativos(
 
   return {
     session,
-    organizacion,
+    organizacion: orgVisualizada,
+    organizacionesDisponibles,
     sucursales: sucursalesRes.data ?? [],
     empleados,
     fichajes,
@@ -222,11 +251,14 @@ export async function actualizarBrandingEmpresaCliente(
   datos: {
     branding: TenantBranding;
     license_messages?: TenantLicenseMessages;
+    targetOrganizationId?: string;
   }
 ) {
   const { session } = await verificarAutorizacion(credenciales);
-  if (!session.organization_id) {
-    throw new Error('Operación aplicable únicamente a una organización cliente.');
+  const targetOrgId = session.organization_id ?? datos.targetOrganizationId;
+
+  if (!targetOrgId) {
+    throw new Error('Seleccioná una organización para guardar su configuración.');
   }
   if (session.rol !== 'superadmin' && session.rol !== 'administrativo') {
     throw new Error('No tenés permisos para editar la configuración de la empresa.');
@@ -245,7 +277,7 @@ export async function actualizarBrandingEmpresaCliente(
   const { error } = await supabase
     .from('organizaciones')
     .update(updatePayload)
-    .eq('id', session.organization_id);
+    .eq('id', targetOrgId);
 
   if (error) throw new Error('Error guardando datos de la empresa: ' + error.message);
   return { success: true };

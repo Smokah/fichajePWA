@@ -10,7 +10,7 @@ import { UsuariosAdminTab } from '@/components/panel/UsuariosAdminTab';
 import { ConfiguracionEmpresaTab } from '@/components/panel/ConfiguracionEmpresaTab';
 import { AyudaYDemoButtons } from '@/components/AyudaYDemo';
 import { GuardiaLicencia, type OrganizacionLicencia } from '@/components/GuardiaLicencia';
-import { mergeBranding } from '@/lib/tenant-config';
+import { BrandHeader } from '@/components/BrandHeader';
 
 type TabKey = 'reportes' | 'registros' | 'sucursales' | 'admins' | 'empresa';
 
@@ -28,6 +28,8 @@ export default function PanelAdministrativo() {
   const [pin, setPin] = useState('');
   const [session, setSession] = useState<AdminSession | null>(null);
   const [organizacion, setOrganizacion] = useState<OrganizacionLicencia | null>(null);
+  const [organizacionesDisponibles, setOrganizacionesDisponibles] = useState<OrganizacionLicencia[]>([]);
+  const [orgFiltroGlobal, setOrgFiltroGlobal] = useState('TODAS');
   const [error, setError] = useState('');
   const [tab, setTab] = useState<TabKey>('reportes');
 
@@ -49,20 +51,33 @@ export default function PanelAdministrativo() {
   const cerrarSesion = () => {
     setSession(null);
     setOrganizacion(null);
+    setOrganizacionesDisponibles([]);
+    setOrgFiltroGlobal('TODAS');
     setDatos(null);
     setPin('');
   };
 
-  const cargarDatos = (customDesde = fechaDesde, customHasta = fechaHasta, customSuc = sucursalFiltro) => {
+  const cargarDatos = (
+    customDesde = fechaDesde,
+    customHasta = fechaHasta,
+    customSuc = sucursalFiltro,
+    customOrg = orgFiltroGlobal
+  ) => {
     startTransition(async () => {
       try {
         setError('');
         const res = await obtenerDatosAdministrativos(
           { identificador, pin },
-          { fechaDesde: customDesde, fechaHasta: customHasta, sucursalId: customSuc }
+          {
+            fechaDesde: customDesde,
+            fechaHasta: customHasta,
+            sucursalId: customSuc,
+            organizationIdFiltro: customOrg,
+          }
         );
         setSession(res.session);
         setOrganizacion(res.organizacion ?? null);
+        setOrganizacionesDisponibles(res.organizacionesDisponibles ?? []);
         setDatos({
           sucursales: res.sucursales,
           empleados: res.empleados,
@@ -144,44 +159,20 @@ export default function PanelAdministrativo() {
   }
 
   const esSuperadminGlobal = session.rol === 'superadmin' && session.organization_id === null;
-  const branding = organizacion ? mergeBranding(organizacion.branding) : null;
-  const tituloEmpresa = branding?.nombre_fantasia || organizacion?.nombre || 'Gestión de Asistencia';
 
   return (
     <main className="min-h-screen bg-slate-50">
-      <GuardiaLicencia org={organizacion} modo="admin" onCerrarSesion={cerrarSesion}>
+      <GuardiaLicencia org={esSuperadminGlobal ? null : organizacion} modo="admin" onCerrarSesion={cerrarSesion}>
         <header className="border-b border-slate-200 bg-white print:border-none">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 md:px-8">
-            <div className="flex items-center gap-3">
-              {branding?.logo_url ? (
-                <img
-                  src={branding.logo_url}
-                  alt={tituloEmpresa}
-                  className="h-9 w-auto max-w-[120px] rounded-md object-contain"
-                />
-              ) : (
-                <div
-                  style={{ backgroundColor: branding?.color_primario || '#0f172a' }}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-xs font-bold tracking-wider text-white"
-                >
-                  AM
-                </div>
-              )}
-              <div>
-                <div className="flex items-center gap-2">
-                  <h1 className="text-base font-semibold text-slate-900">{tituloEmpresa}</h1>
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium capitalize text-slate-700 ring-1 ring-inset ring-slate-300/60">
-                    {session.rol}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500">
-                  {session.nombre}
-                  {branding?.cuit ? ` · CUIT ${branding.cuit}` : ''}
-                </p>
-              </div>
-            </div>
+            <BrandHeader
+              orgNombre={organizacion?.nombre ?? 'Gestión de Asistencia'}
+              branding={organizacion?.branding}
+              subtitulo={session.nombre}
+              badgeText={session.rol}
+            />
 
-            <div className="flex items-center gap-2.5 print:hidden">
+            <div className="flex flex-wrap items-center gap-2.5 print:hidden">
               {esSuperadminGlobal && (
                 <Link
                   href="/maestro"
@@ -190,6 +181,14 @@ export default function PanelAdministrativo() {
                   Panel Maestro
                 </Link>
               )}
+              <Link
+                href={organizacion?.slug ? `/?org=${organizacion.slug}` : '/'}
+                target="_blank"
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                title="Abrir terminal de fichaje con la marca de esta empresa"
+              >
+                Ver Terminal Empresa ↗
+              </Link>
               <Link
                 href="/operador"
                 className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
@@ -276,6 +275,30 @@ export default function PanelAdministrativo() {
         <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8">
           {tab !== 'empresa' && (
             <div className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-4 print:hidden">
+              {esSuperadminGlobal && organizacionesDisponibles.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-medium text-indigo-700 mb-1">
+                    Vista de Empresa (Superadmin)
+                  </label>
+                  <select
+                    value={orgFiltroGlobal}
+                    onChange={(e) => {
+                      setOrgFiltroGlobal(e.target.value);
+                      setSucursalFiltro('TODAS');
+                      cargarDatos(fechaDesde, fechaHasta, 'TODAS', e.target.value);
+                    }}
+                    className="rounded-lg border border-indigo-300 bg-indigo-50/40 px-3 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
+                  >
+                    <option value="TODAS">Todas las empresas (Global)</option>
+                    {organizacionesDisponibles.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.branding?.nombre_fantasia || o.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha desde</label>
                 <input

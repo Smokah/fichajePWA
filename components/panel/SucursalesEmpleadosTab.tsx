@@ -1,22 +1,22 @@
 "use client";
 
-import { useEffect, useState, useTransition } from 'react';
-import Link from 'next/link';
+import { useState, useTransition } from "react";
 import {
   crearSucursalAdmin,
   editarSucursalAdmin,
   eliminarSucursalAdmin,
   generarCodigoSucursalAdmin,
-  resetearPasskeyEmpleado,
   editarEmpleadoAdmin,
   eliminarEmpleadoAdmin,
+  resetearPasskeyEmpleado,
   regenerarKioskKeySucursalAdmin,
-} from '@/app/actions/admin';
+} from "@/app/actions/admin";
 
-interface SucursalesTabProps {
+interface SucursalesEmpleadosTabProps {
   credenciales: { identificador: string; pin: string };
   sucursales: any[];
   empleados: any[];
+  orgSlug?: string | null;
   onRefresh: () => void;
 }
 
@@ -24,541 +24,522 @@ export function SucursalesEmpleadosTab({
   credenciales,
   sucursales,
   empleados,
+  orgSlug,
   onRefresh,
-}: SucursalesTabProps) {
-  const [nuevaSucursal, setNuevaSucursal] = useState('');
-  const [codigoSeguridadSucursal, setCodigoSeguridadSucursal] = useState('');
-  const [sucursalCodigo, setSucursalCodigo] = useState<number>(sucursales[0]?.id || 1);
+}: SucursalesEmpleadosTabProps) {
+  const [nombreSucursal, setNombreSucursal] = useState("");
+  const [codigoSeguridad, setCodigoSeguridad] = useState("");
+  const [editandoSucursal, setEditandoSucursal] = useState<{ id: number; nombre: string } | null>(null);
+  const [sucursalCodigo, setSucursalCodigo] = useState<string>(
+    sucursales[0]?.id ? String(sucursales[0].id) : ""
+  );
+  const [maxUsos, setMaxUsos] = useState(15);
+  const [diasValidez, setDiasValidez] = useState(7);
+  const [codigoGenerado, setCodigoGenerado] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (sucursales.length > 0 && !sucursales.some((s) => Number(s.id) === Number(sucursalCodigo))) {
-      setSucursalCodigo(Number(sucursales[0].id));
-    }
-  }, [sucursales, sucursalCodigo]);
-  const [maxUsosCodigo, setMaxUsosCodigo] = useState<number>(10);
-  const [diasValidezCodigo, setDiasValidezCodigo] = useState<number>(7);
-  const [codigoGenerado, setCodigoGenerado] = useState('');
+  const [editandoEmpleado, setEditandoEmpleado] = useState<{
+    id: string;
+    nombre: string;
+    email: string;
+    telefono: string;
+    sucursalId: string;
+  } | null>(null);
 
-  // Edición inline de sucursal
-  const [editSucursalRowId, setEditSucursalRowId] = useState<number | null>(null);
-  const [editSucursalRowNombre, setEditSucursalRowNombre] = useState('');
-
-  // Edición inline de empleado
-  const [editId, setEditId] = useState<string | null>(null);
-  const [editNombre, setEditNombre] = useState('');
-  const [editEmail, setEditEmail] = useState('');
-  const [editTelefono, setEditTelefono] = useState('');
-  const [editSucursalId, setEditSucursalId] = useState<string>('');
-  const [busqueda, setBusqueda] = useState('');
-
+  const [busqueda, setBusqueda] = useState("");
+  const [mensaje, setMensaje] = useState("");
+  const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
 
-  const handleCrearSucursal = () => {
-    if (!nuevaSucursal.trim()) {
-      alert('Ingresá el nombre de la nueva sucursal.');
-      return;
-    }
-    if (codigoSeguridadSucursal.trim().length < 6) {
-      alert('Ingresá el código de seguridad de autorización (mínimo 6 caracteres).');
-      return;
-    }
-    if (!confirm(`Confirmar alta segura de la sucursal "${nuevaSucursal.trim()}"?`)) return;
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
 
+  const handleCrearSucursal = (e: React.FormEvent) => {
+    e.preventDefault();
     startTransition(async () => {
       try {
-        await crearSucursalAdmin(credenciales, nuevaSucursal, codigoSeguridadSucursal);
-        setNuevaSucursal('');
-        setCodigoSeguridadSucursal('');
+        setError("");
+        setMensaje("");
+        await crearSucursalAdmin(credenciales, nombreSucursal, codigoSeguridad);
+        setNombreSucursal("");
+        setCodigoSeguridad("");
+        setMensaje("Sucursal creada correctamente.");
         onRefresh();
-      } catch (e) {
-        alert(e instanceof Error ? e.message : 'Error creando sucursal');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error creando sucursal.");
       }
     });
   };
 
-  const handleGenerarCodigo = () => {
+  const handleGuardarEdicionSucursal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editandoSucursal) return;
     startTransition(async () => {
       try {
+        setError("");
+        setMensaje("");
+        await editarSucursalAdmin(credenciales, editandoSucursal.id, editandoSucursal.nombre);
+        setEditandoSucursal(null);
+        setMensaje("Sucursal actualizada.");
+        onRefresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error editando sucursal.");
+      }
+    });
+  };
+
+  const handleEliminarSucursal = (id: number, nombre: string) => {
+    if (!confirm(`¿Eliminar la sucursal "${nombre}"?`)) return;
+    startTransition(async () => {
+      try {
+        setError("");
+        setMensaje("");
+        await eliminarSucursalAdmin(credenciales, id);
+        setMensaje("Sucursal eliminada.");
+        onRefresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error eliminando sucursal.");
+      }
+    });
+  };
+
+  const handleRegenerarKiosk = (sucursalId: number) => {
+    startTransition(async () => {
+      try {
+        setError("");
+        await regenerarKioskKeySucursalAdmin(credenciales, sucursalId);
+        setMensaje("Clave QR de kiosco regenerada.");
+        onRefresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error regenerando clave QR.");
+      }
+    });
+  };
+
+  const handleGenerarCodigo = (e: React.FormEvent) => {
+    e.preventDefault();
+    startTransition(async () => {
+      try {
+        setError("");
+        setMensaje("");
         const res = await generarCodigoSucursalAdmin(
           credenciales,
-          sucursalCodigo,
-          maxUsosCodigo,
-          diasValidezCodigo
+          Number(sucursalCodigo || sucursales[0]?.id),
+          maxUsos,
+          diasValidez
         );
         setCodigoGenerado(res.codigoPlano);
-        onRefresh();
-      } catch (e) {
-        alert(e instanceof Error ? e.message : 'Error generando código');
+        setMensaje("Código de enrolamiento generado.");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error generando código.");
       }
     });
   };
 
-  const abrirEdicionSucursal = (suc: any) => {
-    setEditSucursalRowId(Number(suc.id));
-    setEditSucursalRowNombre(suc.nombre || '');
-  };
-
-  const guardarEdicionSucursal = () => {
-    if (!editSucursalRowId) return;
-    if (!editSucursalRowNombre.trim()) {
-      alert('Ingresá un nombre válido para la sucursal.');
-      return;
-    }
+  const handleGuardarEmpleado = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editandoEmpleado) return;
     startTransition(async () => {
       try {
-        await editarSucursalAdmin(credenciales, editSucursalRowId, editSucursalRowNombre);
-        setEditSucursalRowId(null);
-        onRefresh();
-      } catch (e) {
-        alert(e instanceof Error ? e.message : 'Error actualizando sucursal');
-      }
-    });
-  };
-
-  const handleEliminarSucursal = (suc: any) => {
-    if (sucursales.length <= 1) {
-      alert('Debe existir al menos una sucursal en el sistema.');
-      return;
-    }
-    if (
-      !confirm(
-        `¿Eliminar la sucursal "${suc.nombre}"? Se quitará su referencia en empleados/fichajes asignados a ella.`
-      )
-    ) {
-      return;
-    }
-    startTransition(async () => {
-      try {
-        await eliminarSucursalAdmin(credenciales, Number(suc.id));
-        onRefresh();
-      } catch (e) {
-        alert(e instanceof Error ? e.message : 'Error eliminando sucursal');
-      }
-    });
-  };
-
-  const handleRotarKioskKey = (sucursal: any) => {
-    if (!confirm(`¿Rotar la clave de terminal QR de ${sucursal.nombre}? La pantalla actual deberá volver a vincularse.`)) return;
-    startTransition(async () => {
-      try {
-        await regenerarKioskKeySucursalAdmin(credenciales, sucursal.id);
-        onRefresh();
-      } catch (e) {
-        alert(e instanceof Error ? e.message : 'Error rotando clave de terminal');
-      }
-    });
-  };
-
-  const abrirEdicion = (emp: any) => {
-    setEditId(emp.id);
-    setEditNombre(emp.nombre);
-    setEditEmail(emp.email || '');
-    setEditTelefono(emp.telefono || emp.celular || emp.whatsapp || '');
-    setEditSucursalId(emp.sucursal_id ? String(emp.sucursal_id) : '');
-  };
-
-  const guardarEdicion = () => {
-    if (!editId) return;
-    startTransition(async () => {
-      try {
-        await editarEmpleadoAdmin(credenciales, editId, {
-          nombre: editNombre,
-          email: editEmail,
-          telefono: editTelefono,
-          sucursalId: editSucursalId ? Number(editSucursalId) : null,
+        setError("");
+        setMensaje("");
+        await editarEmpleadoAdmin(credenciales, editandoEmpleado.id, {
+          nombre: editandoEmpleado.nombre,
+          email: editandoEmpleado.email,
+          telefono: editandoEmpleado.telefono,
+          sucursalId: editandoEmpleado.sucursalId ? Number(editandoEmpleado.sucursalId) : null,
         });
-        setEditId(null);
+        setEditandoEmpleado(null);
+        setMensaje("Datos del colaborador actualizados.");
         onRefresh();
-      } catch (e) {
-        alert(e instanceof Error ? e.message : 'Error actualizando empleado');
-      }
-    });
-  };
-
-  const handleEliminarEmpleado = (emp: any) => {
-    if (!confirm(`¿Eliminar al empleado ${emp.nombre} y todo su historial de marcas?`)) return;
-    startTransition(async () => {
-      try {
-        await eliminarEmpleadoAdmin(credenciales, emp.id);
-        onRefresh();
-      } catch (e) {
-        alert(e instanceof Error ? e.message : 'Error eliminando empleado');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error editando colaborador.");
       }
     });
   };
 
   const handleResetPasskey = (empleadoId: string, nombre: string) => {
-    if (!confirm(`¿Desvincular el dispositivo móvil de ${nombre}?`)) return;
+    if (!confirm(`¿Resetear la huella/Passkey de ${nombre}? Deberá volver a vincular su dispositivo.`)) {
+      return;
+    }
     startTransition(async () => {
       try {
+        setError("");
         await resetearPasskeyEmpleado(credenciales, empleadoId);
+        setMensaje(`Passkey de ${nombre} reseteado.`);
         onRefresh();
-      } catch (e) {
-        alert(e instanceof Error ? e.message : 'Error desvinculando dispositivo');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error reseteando Passkey.");
       }
     });
   };
 
-  const empleadosFiltrados = empleados.filter((e) => {
-    const q = busqueda.toLowerCase().trim();
+  const handleEliminarEmpleado = (empleadoId: string, nombre: string) => {
+    if (!confirm(`¿Eliminar definitivamente a ${nombre}?`)) return;
+    startTransition(async () => {
+      try {
+        setError("");
+        await eliminarEmpleadoAdmin(credenciales, empleadoId);
+        setMensaje(`Colaborador ${nombre} eliminado.`);
+        onRefresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Error eliminando colaborador.");
+      }
+    });
+  };
+
+  const empleadosFiltrados = empleados.filter((emp) => {
+    const q = busqueda.trim().toLowerCase();
     if (!q) return true;
     return (
-      String(e.nombre).toLowerCase().includes(q) ||
-      String(e.email).toLowerCase().includes(q) ||
-      String(e.telefono || '').toLowerCase().includes(q) ||
-      String(e.sucursales?.nombre || '').toLowerCase().includes(q)
+      String(emp.nombre ?? "").toLowerCase().includes(q) ||
+      String(emp.email ?? "").toLowerCase().includes(q) ||
+      String(emp.sucursales?.nombre ?? "").toLowerCase().includes(q)
     );
   });
 
   return (
     <div className="space-y-6">
-      {/* Gestión de Sucursales + Terminales QR Dinámicos + Códigos de Alta */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Tarjeta 1: Terminales QR Dinámicos por Sede */}
-        <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Sucursales y Terminales QR Dinámicos</h2>
-              <p className="text-xs text-slate-500">
-                Alta protegida (Superadmin + código de seguridad) y terminales QR de un solo uso por sede
-              </p>
-            </div>
-            <div className="grid gap-2 sm:grid-cols-3">
-              <input
-                type="text"
-                placeholder="Nombre nueva sucursal..."
-                value={nuevaSucursal}
-                onChange={(e) => setNuevaSucursal(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
-              />
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-900">
+          {error}
+        </div>
+      )}
+      {mensaje && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+          {mensaje}
+        </div>
+      )}
+
+      {/* Gestión de Sucursales + Enlace personalizado de Terminal */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+          <h2 className="text-sm font-semibold text-slate-900">Sucursales y Terminales</h2>
+
+          <form onSubmit={handleCrearSucursal} className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              required
+              placeholder="Nombre nueva sucursal"
+              value={nombreSucursal}
+              onChange={(e) => setNombreSucursal(e.target.value)}
+              className="flex-1 min-w-[160px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+            />
+            {!credenciales.identificador && (
               <input
                 type="password"
-                placeholder="Código de seguridad (mín. 6)"
-                value={codigoSeguridadSucursal}
-                onChange={(e) => setCodigoSeguridadSucursal(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
+                placeholder="Código autorización"
+                value={codigoSeguridad}
+                onChange={(e) => setCodigoSeguridad(e.target.value)}
+                className="w-36 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+            )}
+            <button
+              type="submit"
+              disabled={isPending}
+              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              + Agregar
+            </button>
+          </form>
+
+          {editandoSucursal && (
+            <form onSubmit={handleGuardarEdicionSucursal} className="flex gap-2 rounded-lg bg-slate-50 p-2.5">
+              <input
+                type="text"
+                required
+                value={editandoSucursal.nombre}
+                onChange={(e) =>
+                  setEditandoSucursal({ ...editandoSucursal, nombre: e.target.value })
+                }
+                className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
               />
               <button
-                type="button"
-                onClick={handleCrearSucursal}
-                disabled={isPending}
-                className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                type="submit"
+                className="rounded bg-slate-900 px-3 py-1 text-xs font-semibold text-white"
               >
-                + Alta Segura de Sede
+                Guardar
               </button>
-            </div>
-          </div>
+              <button
+                type="button"
+                onClick={() => setEditandoSucursal(null)}
+                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
+              >
+                ✕
+              </button>
+            </form>
+          )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="py-2.5 px-2">Sede</th>
-                  <th className="py-2.5 px-2">Clave Kiosco</th>
-                  <th className="py-2.5 px-2 text-right">Pantalla QR Dinámico</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {sucursales.map((s) => {
-                  const editandoSuc = editSucursalRowId === Number(s.id);
-                  if (editandoSuc) {
-                    return (
-                      <tr key={s.id} className="bg-slate-50">
-                        <td className="py-2.5 px-2">
-                          <input
-                            type="text"
-                            value={editSucursalRowNombre}
-                            onChange={(e) => setEditSucursalRowNombre(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && guardarEdicionSucursal()}
-                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
-                          />
-                        </td>
-                        <td className="py-2.5 px-2 font-mono text-slate-500">{s.kiosk_key || '-'}</td>
-                        <td className="py-2.5 px-2 text-right space-x-2">
-                          <button
-                            type="button"
-                            onClick={guardarEdicionSucursal}
-                            disabled={isPending}
-                            className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-                          >
-                            Guardar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditSucursalRowId(null)}
-                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
-                          >
-                            Cancelar
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  }
-
-                  return (
-                    <tr key={s.id} className="hover:bg-slate-50">
-                      <td className="py-3 px-2 font-semibold text-slate-900">{s.nombre}</td>
-                      <td className="py-3 px-2 font-mono text-slate-600 select-all">{s.kiosk_key || '-'}</td>
-                      <td className="py-3 px-2 text-right space-x-2.5">
-                        {s.kiosk_key && (
-                          <Link
-                            href={`/kiosco?k=${s.kiosk_key}`}
-                            target="_blank"
-                            className="inline-flex items-center rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
-                          >
-                            Abrir Pantalla QR ↗
-                          </Link>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => abrirEdicionSucursal(s)}
-                          className="text-[11px] font-medium text-slate-700 underline hover:text-slate-950"
-                        >
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRotarKioskKey(s)}
-                          className="text-[11px] text-slate-500 underline hover:text-slate-800"
-                        >
-                          Rotar clave
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleEliminarSucursal(s)}
-                          disabled={isPending || sucursales.length <= 1}
-                          className="text-[11px] text-rose-700 underline hover:text-rose-900 disabled:opacity-40"
-                        >
-                          Eliminar
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="divide-y divide-slate-100">
+            {sucursales.map((s) => {
+              const urlTerminal = `${origin}/?sucursalId=${s.id}${
+                orgSlug ? `&org=${encodeURIComponent(orgSlug)}` : ""
+              }`;
+              return (
+                <div key={s.id} className="py-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900">{s.nombre}</p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        Kiosk Key: {s.kiosk_key || "—"}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(urlTerminal);
+                          setMensaje(`Enlace de terminal de "${s.nombre}" copiado.`);
+                        }}
+                        className="rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-900 hover:bg-indigo-100"
+                        title="Copiar enlace directo con marca de empresa para el celular o tótem"
+                      >
+                        Copiar Link Terminal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRegenerarKiosk(s.id)}
+                        className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50"
+                      >
+                        Nuevo QR
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditandoSucursal({ id: s.id, nombre: s.nombre })}
+                        className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleEliminarSucursal(s.id, s.nombre)}
+                        className="rounded border border-rose-200 px-2 py-1 text-[11px] text-rose-700 hover:bg-rose-50"
+                      >
+                        Eliminar
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        {/* Tarjeta 2: Código de Alta Única */}
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">Código de Alta Única</h2>
-            <p className="text-xs text-slate-500">Clave de 16 caracteres para vincular el celular del empleado por única vez</p>
-          </div>
-          <div className="space-y-2">
-            <select
-              value={sucursalCodigo}
-              onChange={(e) => setSucursalCodigo(Number(e.target.value))}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white focus:border-slate-900 focus:outline-none"
-            >
-              {sucursales.map((s) => (
-                <option key={s.id} value={s.id}>
-                  Sede base: {s.nombre}
-                </option>
-              ))}
-            </select>
-            <div className="grid grid-cols-2 gap-2">
+        {/* Generador de Códigos de Alta */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+          <h2 className="text-sm font-semibold text-slate-900">Código de Enrolamiento para Colaboradores</h2>
+          <p className="text-xs text-slate-500">
+            Generá un código temporal para que los empleados se registren y vinculen su huella/Passkey en una sucursal.
+          </p>
+
+          <form onSubmit={handleGenerarCodigo} className="space-y-3">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">Sucursal destino</label>
+              <select
+                value={sucursalCodigo}
+                onChange={(e) => setSucursalCodigo(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              >
+                {sucursales.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[10px] text-slate-500 mb-0.5">Máx. altas</label>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Cupo de usos</label>
                 <input
                   type="number"
                   min={1}
                   max={200}
-                  value={maxUsosCodigo}
-                  onChange={(e) => setMaxUsosCodigo(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  value={maxUsos}
+                  onChange={(e) => setMaxUsos(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
                 />
               </div>
               <div>
-                <label className="block text-[10px] text-slate-500 mb-0.5">Vigencia (días)</label>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Validez (días)</label>
                 <input
                   type="number"
                   min={1}
                   max={90}
-                  value={diasValidezCodigo}
-                  onChange={(e) => setDiasValidezCodigo(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  value={diasValidez}
+                  onChange={(e) => setDiasValidez(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
                 />
               </div>
             </div>
+
             <button
-              type="button"
-              onClick={handleGenerarCodigo}
+              type="submit"
               disabled={isPending}
-              className="w-full rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              className="w-full rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800"
             >
-              Emitir Código de Vinculación
+              Generar Código de Alta
             </button>
-          </div>
+          </form>
+
           {codigoGenerado && (
-            <div className="rounded-lg border border-slate-300 bg-slate-50 p-3 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] text-slate-500">Código generado:</p>
-                <p className="font-mono text-sm font-semibold tracking-wider text-slate-900 select-all">
-                  {codigoGenerado}
-                </p>
-              </div>
-              <button
-                onClick={() => navigator.clipboard?.writeText(codigoGenerado)}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-              >
-                Copiar
-              </button>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-center">
+              <p className="text-[11px] font-medium text-emerald-800">Código activo (copialo ahora):</p>
+              <p className="mt-1 font-mono text-base font-bold tracking-wider text-emerald-950">
+                {codigoGenerado}
+              </p>
             </div>
           )}
         </div>
       </div>
 
-      {/* Nómina de Empleados */}
-      <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+      {/* Nómina de Colaboradores */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">Nómina de Personal ({empleados.length})</h2>
-            <p className="text-xs text-slate-500">
-              Pueden registrar asistencia en cualquier sucursal habilitada usando su dispositivo vinculado
-            </p>
-          </div>
+          <h2 className="text-sm font-semibold text-slate-900">
+            Nómina de Colaboradores ({empleados.length})
+          </h2>
           <input
             type="search"
-            placeholder="Buscar por nombre, correo o sede..."
+            placeholder="Buscar por nombre, email o sucursal..."
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
-            className="w-full sm:w-64 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
+            className="w-full sm:w-64 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
           />
         </div>
 
+        {editandoEmpleado && (
+          <form
+            onSubmit={handleGuardarEmpleado}
+            className="grid grid-cols-1 gap-3 rounded-xl border border-slate-300 bg-slate-50 p-4 md:grid-cols-5"
+          >
+            <input
+              type="text"
+              required
+              value={editandoEmpleado.nombre}
+              onChange={(e) => setEditandoEmpleado({ ...editandoEmpleado, nombre: e.target.value })}
+              placeholder="Nombre"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            />
+            <input
+              type="email"
+              required
+              value={editandoEmpleado.email}
+              onChange={(e) => setEditandoEmpleado({ ...editandoEmpleado, email: e.target.value })}
+              placeholder="Correo"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            />
+            <input
+              type="text"
+              value={editandoEmpleado.telefono}
+              onChange={(e) => setEditandoEmpleado({ ...editandoEmpleado, telefono: e.target.value })}
+              placeholder="Teléfono"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            />
+            <select
+              value={editandoEmpleado.sucursalId}
+              onChange={(e) =>
+                setEditandoEmpleado({ ...editandoEmpleado, sucursalId: e.target.value })
+              }
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            >
+              <option value="">Sin sucursal</option>
+              {sucursales.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.nombre}
+                </option>
+              ))}
+            </select>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="flex-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                Guardar
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditandoEmpleado(null)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+              >
+                ✕
+              </button>
+            </div>
+          </form>
+        )}
+
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <th className="py-3 px-3">Colaborador</th>
-                <th className="py-3 px-3">Correo / WhatsApp</th>
-                <th className="py-3 px-3">Sede Base</th>
-                <th className="py-3 px-3">Dispositivo</th>
-                <th className="py-3 px-3 text-right">Acciones</th>
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
+              <tr>
+                <th className="px-3 py-2.5">Colaborador</th>
+                <th className="px-3 py-2.5">Sucursal</th>
+                <th className="px-3 py-2.5">Biometría</th>
+                <th className="px-3 py-2.5 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {empleadosFiltrados.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-xs text-slate-400">
-                    No se encontraron colaboradores.
-                  </td>
-                </tr>
-              ) : (
-                empleadosFiltrados.map((emp) => {
-                  const vinculado = (emp.credenciales_biometricas?.length ?? 0) > 0;
-                  const enEdicion = editId === emp.id;
+              {empleadosFiltrados.map((emp) => {
+                const tienePasskey = Array.isArray(emp.credenciales_biometricas)
+                  ? emp.credenciales_biometricas.length > 0
+                  : false;
 
-                  if (enEdicion) {
-                    return (
-                      <tr key={emp.id} className="bg-slate-50">
-                        <td className="py-2.5 px-3">
-                          <input
-                            type="text"
-                            value={editNombre}
-                            onChange={(e) => setEditNombre(e.target.value)}
-                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                          />
-                        </td>
-                        <td className="py-2.5 px-3 space-y-1.5">
-                          <input
-                            type="email"
-                            value={editEmail}
-                            onChange={(e) => setEditEmail(e.target.value)}
-                            placeholder="Correo electrónico"
-                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                          />
-                          <input
-                            type="tel"
-                            value={editTelefono}
-                            onChange={(e) => setEditTelefono(e.target.value)}
-                            placeholder="WhatsApp (ej. 3815123456)"
-                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                          />
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <select
-                            value={editSucursalId}
-                            onChange={(e) => setEditSucursalId(e.target.value)}
-                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                          >
-                            <option value="">Sin asignar</option>
-                            {sucursales.map((s) => (
-                              <option key={s.id} value={String(s.id)}>
-                                {s.nombre}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-2.5 px-3 text-xs text-slate-400">Editando...</td>
-                        <td className="py-2.5 px-3 text-right space-x-2">
-                          <button
-                            onClick={guardarEdicion}
-                            disabled={isPending}
-                            className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
-                          >
-                            Guardar
-                          </button>
-                          <button
-                            onClick={() => setEditId(null)}
-                            className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-600"
-                          >
-                            Cancelar
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  }
-
-                  return (
-                    <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-3 font-medium text-slate-900">{emp.nombre}</td>
-                      <td className="py-3 px-3 text-slate-600">
-                        <div>{emp.email}</div>
-                        <div className="text-[11px] text-slate-400">
-                          {emp.telefono || emp.celular || emp.whatsapp || 'Sin WhatsApp'}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-slate-600">{emp.sucursales?.nombre || 'Sin asignar'}</td>
-                      <td className="py-3 px-3">
-                        {vinculado ? (
-                          <span className="inline-flex items-center rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800 ring-1 ring-inset ring-emerald-600/20">
-                            Vinculado
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                            Pendiente
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-right space-x-3 text-xs font-medium">
+                return (
+                  <tr key={emp.id} className="hover:bg-slate-50/70">
+                    <td className="px-3 py-2.5">
+                      <p className="font-semibold text-slate-900">{emp.nombre}</p>
+                      <p className="text-[11px] text-slate-500">{emp.email}</p>
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-700">
+                      {emp.sucursales?.nombre || "—"}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      {tienePasskey ? (
+                        <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-900">
+                          Passkey Activo
+                        </span>
+                      ) : (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+                          Pendiente
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <div className="flex justify-end gap-1.5">
                         <button
-                          onClick={() => abrirEdicion(emp)}
-                          className="text-slate-700 hover:text-slate-950 underline"
+                          type="button"
+                          onClick={() =>
+                            setEditandoEmpleado({
+                              id: emp.id,
+                              nombre: emp.nombre ?? "",
+                              email: emp.email ?? "",
+                              telefono: emp.telefono ?? "",
+                              sucursalId: emp.sucursal_id ? String(emp.sucursal_id) : "",
+                            })
+                          }
+                          className="rounded border border-slate-300 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100"
                         >
                           Editar
                         </button>
-                        {vinculado && (
+                        {tienePasskey && (
                           <button
+                            type="button"
                             onClick={() => handleResetPasskey(emp.id, emp.nombre)}
-                            className="text-amber-700 hover:text-amber-900 underline"
+                            className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 hover:bg-amber-100"
                           >
-                            Resetear huella
+                            Reset Huella
                           </button>
                         )}
                         <button
-                          onClick={() => handleEliminarEmpleado(emp)}
-                          className="text-rose-700 hover:text-rose-900 underline"
+                          type="button"
+                          onClick={() => handleEliminarEmpleado(emp.id, emp.nombre)}
+                          className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-800 hover:bg-rose-100"
                         >
                           Eliminar
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

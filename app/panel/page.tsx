@@ -141,6 +141,8 @@ export default function PanelAdministrativo() {
     );
   }
 
+  const esSuperadminGlobal = session.rol === 'superadmin' && session.organization_id === null;
+
   return (
     <main className="min-h-screen bg-slate-50">
       <GuardiaLicencia org={organizacion} modo="admin" onCerrarSesion={cerrarSesion}>
@@ -164,6 +166,14 @@ export default function PanelAdministrativo() {
             </div>
 
             <div className="flex items-center gap-2.5 print:hidden">
+              {esSuperadminGlobal && (
+                <Link
+                  href="/maestro"
+                  className="rounded-lg border border-indigo-300 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-950 hover:bg-indigo-100"
+                >
+                  Panel Maestro
+                </Link>
+              )}
               <Link
                 href="/operador"
                 className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"

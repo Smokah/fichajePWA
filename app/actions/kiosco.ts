@@ -2,7 +2,7 @@
 
 import { getSupabaseAdmin } from '@/lib/supabase';
 
-const QR_TTL_SECONDS = 60;
+const QR_TTL_SECONDS = 30;
 
 export async function emitirQrDinamicoKiosco(kioskKey: string) {
   const cleanKey = String(kioskKey ?? '').trim().toLowerCase();

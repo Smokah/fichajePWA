@@ -21,6 +21,7 @@ import {
 import { QrScanner } from '@/components/QrScanner';
 import { AyudaColaboradorButton } from '@/components/AyudaColaborador';
 import { STORAGE_PERFIL_KEY } from './registro/page';
+import { useServerClock } from '@/hooks/useServerClock';
 
 interface PerfilVinculado {
   empleadoId: string;
@@ -74,35 +75,6 @@ function guardarIdentidadCache(data: IdentidadPublicaEmpresa) {
   }
 }
 
-function RelojEnVivo() {
-  const [horaActual, setHoraActual] = useState('');
-
-  useEffect(() => {
-    const actualizar = () => {
-      setHoraActual(
-        new Date().toLocaleTimeString('es-AR', {
-          timeZone: 'America/Argentina/Buenos_Aires',
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        })
-      );
-    };
-    actualizar();
-    const timer = setInterval(actualizar, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  return (
-    <div className="text-right">
-      <p className="font-mono text-xl font-semibold tabular-nums text-slate-900">
-        {horaActual || '--:--:--'}
-      </p>
-      <p className="text-[11px] text-slate-400">Hora Argentina</p>
-    </div>
-  );
-}
-
 function TerminalContenido() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -110,6 +82,14 @@ function TerminalContenido() {
   const [identidadEmpresa, setIdentidadEmpresa] = useState<IdentidadPublicaEmpresa | null>(null);
   const [cargandoPerfil, setCargandoPerfil] = useState(true);
   const [escaneando, setEscaneando] = useState(false);
+
+  // Reloj sincronizado por red/NTP (no usa la hora de la BIOS del celular/PC)
+  const {
+    horaFormateada: horaActual,
+    getTrustedNowIso,
+    sincronizado: relojSincronizado,
+    fuente: fuenteReloj,
+  } = useServerClock(45_000);
 
   // Estado para volver a iniciar sesión si cerró sesión sin querer
   const [emailLogin, setEmailLogin] = useState('');
@@ -238,7 +218,6 @@ function TerminalContenido() {
     });
   }, [cargarSugerencia, resolverIdentidadEmpresa, searchParams]);
 
-  // Si escribe su email para recuperar sesión, resolvemos la marca de su empresa al vuelo
   useEffect(() => {
     const clean = emailLogin.trim();
     if (!clean.includes('@') || clean.length < 6) return;
@@ -303,18 +282,20 @@ function TerminalContenido() {
 
   const encolarMarcaOffline = useCallback(
     (qrLeido: string, perfilActual: PerfilVinculado, tipoAEnviar: 'entrada' | 'salida') => {
+      // Usa la hora calibrada por NTP en caché en lugar de la hora del BIOS/teléfono
+      const trustedIso = getTrustedNowIso();
       const nuevaMarca: MarcaOfflinePendiente = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         empleadoId: perfilActual.empleadoId,
         qrRaw: qrLeido,
         tipoFichaje: tipoAEnviar,
-        horaCapturadaIso: new Date().toISOString(),
+        horaCapturadaIso: trustedIso,
       };
       const actualizada = [...leerColaOffline(), nuevaMarca];
       guardarColaOffline(actualizada);
       setPendientesOffline(actualizada);
 
-      const horaLocal = new Date(nuevaMarca.horaCapturadaIso).toLocaleTimeString('es-AR', {
+      const horaLocal = new Date(trustedIso).toLocaleTimeString('es-AR', {
         timeZone: 'America/Argentina/Buenos_Aires',
         hour: '2-digit',
         minute: '2-digit',
@@ -326,7 +307,7 @@ function TerminalContenido() {
       setTipoSugerido(tipoAEnviar === 'entrada' ? 'salida' : 'entrada');
       setTipoSeleccionado(tipoAEnviar === 'entrada' ? 'salida' : 'entrada');
     },
-    []
+    [getTrustedNowIso]
   );
 
   const procesarCodigoQR = useCallback(
@@ -395,7 +376,6 @@ function TerminalContenido() {
     [cargarSugerencia, encolarMarcaOffline, resolverIdentidadEmpresa, router, searchParams]
   );
 
-  // Si escaneó el QR directamente desde la cámara nativa del teléfono (/?qr=TOKEN)
   useEffect(() => {
     const qrParam = searchParams.get('qr');
     if (!cargandoPerfil && perfil && qrParam && !isPending && tipoEstado === 'idle' && !estado) {
@@ -476,13 +456,24 @@ function TerminalContenido() {
                 {identidadEmpresa ? `Uso exclusivo · ${nombreEmpresa}` : 'Portal del Colaborador'}
               </p>
             </div>
-            <RelojEnVivo />
+            <div className="text-right">
+              <p className="font-mono text-xl font-semibold tabular-nums text-slate-900">
+                {horaActual || '--:--:--'}
+              </p>
+              <p className="flex items-center justify-end gap-1 text-[11px] text-slate-400">
+                <span
+                  className={`inline-block h-1.5 w-1.5 rounded-full ${
+                    relojSincronizado ? 'bg-emerald-500' : 'bg-amber-400'
+                  }`}
+                />
+                <span>{fuenteReloj}</span>
+              </p>
+            </div>
           </div>
 
           {cargandoPerfil ? (
             <p className="py-8 text-center text-xs text-slate-400">Verificando sesión...</p>
           ) : !perfil ? (
-            /* PANTALLA CUANDO NO HAY SESIÓN INICIADA */
             <div className="space-y-5">
               <div className="space-y-3">
                 <div>
@@ -539,9 +530,7 @@ function TerminalContenido() {
               </div>
             </div>
           ) : (
-            /* PANTALLA DEL COLABORADOR CON SESIÓN INICIADA */
             <div className="space-y-5">
-              {/* Tarjeta de Usuario Iniciado */}
               <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -555,7 +544,6 @@ function TerminalContenido() {
                 </span>
               </div>
 
-              {/* Marcación Sugerida (Entrada / Salida) con botones grandes */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-slate-700">Marcación</span>
@@ -622,7 +610,6 @@ function TerminalContenido() {
                 </div>
               )}
 
-              {/* Botón de Escaneo QR */}
               {!escaneando ? (
                 <button
                   onClick={() => {
@@ -691,7 +678,6 @@ function TerminalContenido() {
                 </div>
               )}
 
-              {/* Historial de solo lectura: últimos 5 movimientos del colaborador */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
@@ -737,7 +723,6 @@ function TerminalContenido() {
                 )}
               </div>
 
-              {/* Cierre de sesión protegido con doble confirmación para evitar toques accidentales */}
               <div className="border-t border-slate-100 pt-3 flex justify-end">
                 <button
                   type="button"

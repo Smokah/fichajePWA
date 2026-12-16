@@ -9,6 +9,7 @@ import {
   type IdentidadKiosco,
 } from '../actions/kiosco-brand';
 import { interpolarMensajeLicencia } from '@/lib/tenant-config';
+import { useServerClock } from '@/hooks/useServerClock';
 
 const STORAGE_KIOSK_KEY = 'accesomovil_kiosk_key_v1';
 const STORAGE_KIOSK_BRAND_KEY = 'accesomovil_kiosk_brand_v1';
@@ -42,7 +43,14 @@ function KioscoContenido() {
   const [generando, setGenerando] = useState(false);
   const [ultimoFichajeAviso, setUltimoFichajeAviso] = useState('');
   const [error, setError] = useState('');
-  const [reloj, setReloj] = useState('');
+
+  // Reloj sincronizado por red/NTP (no toma la hora de la BIOS)
+  const {
+    horaFormateada: reloj,
+    getTrustedNowMs,
+    sincronizado: relojSincronizado,
+    fuente: fuenteReloj,
+  } = useServerClock(45_000);
 
   const cargarIdentidadKiosco = useCallback(async (clave: string) => {
     const clean = clave.trim();
@@ -97,7 +105,6 @@ function KioscoContenido() {
     setSegundosRestantes(0);
   }, []);
 
-  // Carga la clave guardada o por URL (?k= / ?key=) y resuelve logo/marca inmediatamente
   useEffect(() => {
     const cachedBrand = leerBrandCache();
     if (cachedBrand) {
@@ -115,22 +122,6 @@ function KioscoContenido() {
       cargarIdentidadKiosco(inicial);
     }
   }, [searchParams, cargarIdentidadKiosco]);
-
-  useEffect(() => {
-    const tick = () => {
-      setReloj(
-        new Date().toLocaleTimeString('es-AR', {
-          timeZone: 'America/Argentina/Buenos_Aires',
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        })
-      );
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, []);
 
   // Cuenta regresiva del QR activo (1 minuto): al vencer vuelve al botón de generar
   useEffect(() => {
@@ -158,7 +149,7 @@ function KioscoContenido() {
         const status = await verificarEstadoQrKiosco(qrId);
         if (status.consumido) {
           const nombre = status.empleadoNombre || 'Colaborador';
-          const hora = new Date().toLocaleTimeString('es-AR', {
+          const hora = new Date(getTrustedNowMs()).toLocaleTimeString('es-AR', {
             timeZone: 'America/Argentina/Buenos_Aires',
             hour: '2-digit',
             minute: '2-digit',
@@ -174,7 +165,7 @@ function KioscoContenido() {
     }, 2000);
 
     return () => clearInterval(poll);
-  }, [qrId, qrDataUrl, limpiarQrActivo]);
+  }, [qrId, qrDataUrl, limpiarQrActivo, getTrustedNowMs]);
 
   const b = identidad?.branding;
   const empresaNombre = identidad?.empresa_nombre || 'AccesoMóvil';
@@ -239,7 +230,14 @@ function KioscoContenido() {
               <p className="font-mono text-xl font-semibold tabular-nums text-white">
                 {reloj || '--:--:--'}
               </p>
-              <p className="text-[11px] text-slate-400">Hora Argentina</p>
+              <p className="flex items-center justify-end gap-1.5 text-[11px] text-slate-400">
+                <span
+                  className={`inline-block h-1.5 w-1.5 rounded-full ${
+                    relojSincronizado ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span>{fuenteReloj}</span>
+              </p>
             </div>
           </div>
         </div>
@@ -354,7 +352,7 @@ function KioscoContenido() {
                 {identidad ? `${empresaNombre} · QR en espera` : 'Código QR en espera'}
               </p>
               <p className="text-xs text-slate-400">
-                Presioná el botón para emitir un código cuando haya un colaborador listo para marcar.
+                Presioná el botón para emitir un código de 1 minuto cuando haya un colaborador listo para marcar.
               </p>
             </div>
 
@@ -364,7 +362,7 @@ function KioscoContenido() {
               disabled={generando}
               className="w-full rounded-2xl bg-white px-6 py-4 text-base font-bold text-slate-950 shadow-lg transition hover:bg-slate-200 active:scale-[0.99] disabled:opacity-50"
             >
-              {generando ? 'Generando QR...' : 'Generar Código QR'}
+              {generando ? 'Generando QR...' : 'Generar Código QR (1 min)'}
             </button>
 
             {keyActiva && (

@@ -86,7 +86,7 @@ async function guardarChallenge(args: {
   const supabase = getSupabaseAdmin();
   const challengeId = crypto.randomUUID();
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + CHALLENGE_TTL_MINUTES * 60_000).toISOString();
+  const expiresAt = new Date(now.getTime() + CHALLENGE_TTL_MINUTES * 30_000).toISOString();
 
   await supabase.from('webauthn_challenges').delete().lt('expires_at', now.toISOString());
 

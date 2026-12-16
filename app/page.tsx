@@ -14,6 +14,10 @@ import {
   obtenerUltimosMovimientosColaborador,
   type MovimientoColaboradorLectura,
 } from './actions/fichaje';
+import {
+  obtenerIdentidadEmpresaPublica,
+  type IdentidadPublicaEmpresa,
+} from './actions/branding';
 import { QrScanner } from '@/components/QrScanner';
 import { AyudaColaboradorButton } from '@/components/AyudaColaborador';
 import { STORAGE_PERFIL_KEY } from './registro/page';
@@ -25,8 +29,8 @@ interface PerfilVinculado {
   sucursal: string;
 }
 
-
 const STORAGE_COLA_OFFLINE_KEY = 'accesomovil_cola_qr_offline_v1';
+const STORAGE_IDENTIDAD_EMPRESA_KEY = 'accesomovil_identidad_empresa_v1';
 
 interface MarcaOfflinePendiente {
   id: string;
@@ -48,6 +52,23 @@ function leerColaOffline(): MarcaOfflinePendiente[] {
 function guardarColaOffline(items: MarcaOfflinePendiente[]) {
   try {
     window.localStorage.setItem(STORAGE_COLA_OFFLINE_KEY, JSON.stringify(items));
+  } catch {
+    // ignorar
+  }
+}
+
+function leerIdentidadCache(): IdentidadPublicaEmpresa | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_IDENTIDAD_EMPRESA_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function guardarIdentidadCache(data: IdentidadPublicaEmpresa) {
+  try {
+    window.localStorage.setItem(STORAGE_IDENTIDAD_EMPRESA_KEY, JSON.stringify(data));
   } catch {
     // ignorar
   }
@@ -86,6 +107,7 @@ function TerminalContenido() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const [perfil, setPerfil] = useState<PerfilVinculado | null>(null);
+  const [identidadEmpresa, setIdentidadEmpresa] = useState<IdentidadPublicaEmpresa | null>(null);
   const [cargandoPerfil, setCargandoPerfil] = useState(true);
   const [escaneando, setEscaneando] = useState(false);
 
@@ -109,6 +131,26 @@ function TerminalContenido() {
   useEffect(() => {
     tipoSeleccionadoRef.current = tipoSeleccionado;
   }, [tipoSeleccionado]);
+
+  const resolverIdentidadEmpresa = useCallback(
+    async (opciones: {
+      orgSlug?: string | null;
+      sucursalId?: string | number | null;
+      kioskKey?: string | null;
+      empleadoEmail?: string | null;
+    }) => {
+      try {
+        const data = await obtenerIdentidadEmpresaPublica(opciones);
+        if (data) {
+          setIdentidadEmpresa(data);
+          guardarIdentidadCache(data);
+        }
+      } catch {
+        // mantener caché si no hay red
+      }
+    },
+    []
+  );
 
   const cargarSugerencia = useCallback(async (empId: string) => {
     const [res, movs] = await Promise.all([
@@ -158,14 +200,25 @@ function TerminalContenido() {
         cargarSugerencia(perfil.empleadoId);
       }
     }
-  }, []);
+  }, [perfil?.empleadoId, cargarSugerencia]);
 
   useEffect(() => {
+    const cachedBrand = leerIdentidadCache();
+    if (cachedBrand) {
+      setIdentidadEmpresa(cachedBrand);
+    }
+
+    const orgParam = searchParams.get('org');
+    const sucParam = searchParams.get('sucursalId') || searchParams.get('sucursal');
+    const kioskParam = searchParams.get('kiosk') || searchParams.get('kioskKey');
+
+    let parsedPerfil: PerfilVinculado | null = null;
     try {
       const raw = window.localStorage.getItem(STORAGE_PERFIL_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.empleadoId) {
+          parsedPerfil = parsed;
           setPerfil(parsed);
           cargarSugerencia(parsed.empleadoId);
         }
@@ -176,7 +229,24 @@ function TerminalContenido() {
     } finally {
       setCargandoPerfil(false);
     }
-  }, [cargarSugerencia]);
+
+    resolverIdentidadEmpresa({
+      orgSlug: orgParam,
+      sucursalId: sucParam,
+      kioskKey: kioskParam,
+      empleadoEmail: parsedPerfil?.email ?? null,
+    });
+  }, [cargarSugerencia, resolverIdentidadEmpresa, searchParams]);
+
+  // Si escribe su email para recuperar sesión, resolvemos la marca de su empresa al vuelo
+  useEffect(() => {
+    const clean = emailLogin.trim();
+    if (!clean.includes('@') || clean.length < 6) return;
+    const t = setTimeout(() => {
+      resolverIdentidadEmpresa({ empleadoEmail: clean });
+    }, 450);
+    return () => clearTimeout(t);
+  }, [emailLogin, resolverIdentidadEmpresa]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -219,6 +289,7 @@ function TerminalContenido() {
           setEstado('');
           setTipoEstado('idle');
           cargarSugerencia(res.perfil.empleadoId);
+          resolverIdentidadEmpresa({ empleadoEmail: res.perfil.email });
         } else {
           setTipoEstado('err');
           setEstado(res.error);
@@ -295,6 +366,10 @@ function TerminalContenido() {
               `${res.tipo === 'entrada' ? 'Entrada' : 'Salida'} registrada en ${res.sucursal} a las ${res.hora} hs.`
             );
             cargarSugerencia(perfilActual.empleadoId);
+            resolverIdentidadEmpresa({
+              sucursalId: prep.sucursalId,
+              empleadoEmail: perfilActual.email,
+            });
             if (searchParams.get('qr')) {
               router.replace('/');
             }
@@ -317,7 +392,7 @@ function TerminalContenido() {
         }
       });
     },
-    [cargarSugerencia, encolarMarcaOffline, router, searchParams]
+    [cargarSugerencia, encolarMarcaOffline, resolverIdentidadEmpresa, router, searchParams]
   );
 
   // Si escaneó el QR directamente desde la cámara nativa del teléfono (/?qr=TOKEN)
@@ -328,25 +403,78 @@ function TerminalContenido() {
     }
   }, [cargandoPerfil, perfil, searchParams, isPending, tipoEstado, estado, procesarCodigoQR]);
 
+  const b = identidadEmpresa?.branding;
+  const nombreEmpresa = b?.nombre_fantasia || identidadEmpresa?.nombre || 'AccesoMóvil';
+  const colorPrimario = b?.color_primario || '#0f172a';
+  const inicialesEmpresa =
+    nombreEmpresa
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? '')
+      .join('') || 'AM';
+  const sucursalActivaLabel = perfil?.sucursal || identidadEmpresa?.sucursal_nombre || null;
+
   return (
     <main className="flex min-h-screen flex-col justify-between bg-slate-50 px-5 py-6">
-      {/* Cabecera limpia exclusiva para el Colaborador */}
-      <header className="mx-auto flex w-full max-w-md items-center justify-between border-b border-slate-200 pb-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold tracking-wider text-white">
-            AM
+      {/* Cabecera personalizada con la identidad propietaria de la empresa */}
+      <header className="mx-auto w-full max-w-md space-y-2.5 border-b border-slate-200 pb-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {b?.logo_url ? (
+              <div className="flex h-9 max-w-[140px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white px-2 py-1 shadow-2xs">
+                <img
+                  src={b.logo_url}
+                  alt={nombreEmpresa}
+                  className="max-h-7 w-auto object-contain"
+                />
+              </div>
+            ) : (
+              <div
+                style={{ backgroundColor: colorPrimario }}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold tracking-wider text-white"
+              >
+                {inicialesEmpresa}
+              </div>
+            )}
+
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold tracking-tight text-slate-900">
+                {nombreEmpresa}
+              </p>
+              <p className="truncate text-[11px] text-slate-500">
+                {identidadEmpresa
+                  ? `Sistema de Asistencia${sucursalActivaLabel ? ` · ${sucursalActivaLabel}` : ''}`
+                  : 'Portal del Colaborador'}
+              </p>
+            </div>
           </div>
-          <span className="text-sm font-semibold tracking-tight text-slate-900">AccesoMóvil</span>
+
+          <AyudaColaboradorButton />
         </div>
-        <AyudaColaboradorButton />
+
+        {identidadEmpresa && (b?.cuit || b?.direccion || b?.telefono_soporte) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-100/80 px-3 py-1.5 text-[11px] text-slate-600">
+            <span className="truncate">
+              {[b.cuit ? `CUIT ${b.cuit}` : '', b.direccion].filter(Boolean).join(' · ')}
+            </span>
+            {b.telefono_soporte && (
+              <span className="shrink-0 font-medium text-slate-700">
+                RRHH: {b.telefono_soporte}
+              </span>
+            )}
+          </div>
+        )}
       </header>
 
-      <section className="mx-auto my-auto w-full max-w-md">
+      <section className="mx-auto my-auto w-full max-w-md py-4">
         <div className="rounded-2xl border border-slate-200/90 bg-white p-7 shadow-sm space-y-6">
           <div className="flex items-baseline justify-between border-b border-slate-100 pb-5">
             <div>
               <h1 className="text-lg font-semibold text-slate-900">Marcación de Asistencia</h1>
-              <p className="text-xs text-slate-500 mt-0.5">Portal del Colaborador</p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {identidadEmpresa ? `Uso exclusivo · ${nombreEmpresa}` : 'Portal del Colaborador'}
+              </p>
             </div>
             <RelojEnVivo />
           </div>
@@ -354,7 +482,7 @@ function TerminalContenido() {
           {cargandoPerfil ? (
             <p className="py-8 text-center text-xs text-slate-400">Verificando sesión...</p>
           ) : !perfil ? (
-            /* PANTALLA CUANDO NO HAY SESIÓN INICIADA (Permite volver a entrar o darse de alta por 1ra vez) */
+            /* PANTALLA CUANDO NO HAY SESIÓN INICIADA */
             <div className="space-y-5">
               <div className="space-y-3">
                 <div>
@@ -379,7 +507,8 @@ function TerminalContenido() {
                   type="button"
                   onClick={handleVolverAIniciarSesion}
                   disabled={isPending}
-                  className="w-full rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-50"
+                  style={{ backgroundColor: colorPrimario }}
+                  className="w-full rounded-xl py-3 text-sm font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-50"
                 >
                   {isPending ? 'Verificando...' : 'Ingresar con mi Huella'}
                 </button>
@@ -422,7 +551,7 @@ function TerminalContenido() {
                   <p className="truncate text-xs text-slate-500 mt-0.5">{perfil.email}</p>
                 </div>
                 <span className="ml-3 shrink-0 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
-                  Sesión activa
+                  {perfil.sucursal || 'Sesión activa'}
                 </span>
               </div>
 
@@ -475,7 +604,7 @@ function TerminalContenido() {
                 )}
               </div>
 
-                            {pendientesOffline.length > 0 && (
+              {pendientesOffline.length > 0 && (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
                   <span>
                     {sincronizandoOffline
@@ -502,7 +631,8 @@ function TerminalContenido() {
                     setEscaneando(true);
                   }}
                   disabled={isPending}
-                  className="flex w-full items-center justify-between rounded-xl bg-slate-900 px-5 py-4 text-left text-white shadow-sm transition-all hover:bg-slate-800 active:scale-[0.99] disabled:opacity-50"
+                  style={{ backgroundColor: colorPrimario }}
+                  className="flex w-full items-center justify-between rounded-xl px-5 py-4 text-left text-white shadow-sm transition-all hover:opacity-95 active:scale-[0.99] disabled:opacity-50"
                 >
                   <div>
                     <span className="block text-sm font-semibold tracking-tight">
@@ -510,11 +640,11 @@ function TerminalContenido() {
                         ? 'Validando...'
                         : `Marcar ${tipoSeleccionado === 'entrada' ? 'Entrada' : 'Salida'} con QR`}
                     </span>
-                    <span className="block text-xs text-slate-400 mt-0.5">
+                    <span className="block text-xs text-white/75 mt-0.5">
                       Apuntá a la pantalla de la sucursal
                     </span>
                   </div>
-                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 font-mono text-xs font-bold">
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 font-mono text-xs font-bold">
                     QR
                   </span>
                 </button>
@@ -634,7 +764,9 @@ function TerminalContenido() {
       </section>
 
       <footer className="mx-auto w-full max-w-md text-center text-[11px] text-slate-400">
-        AccesoMóvil · Portal del Colaborador
+        {identidadEmpresa
+          ? `${nombreEmpresa} · Control de Asistencia`
+          : 'AccesoMóvil · Portal del Colaborador'}
       </footer>
     </main>
   );

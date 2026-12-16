@@ -5,9 +5,10 @@ import Link from 'next/link';
 import {
   obtenerEstadoOnlineColaboradores,
   type EstadoColaboradorOnline,
+  type OrganizacionOperadorInfo,
 } from '../actions/operador';
 import type { AdminSession } from '../actions/admin';
-
+import { BrandHeader } from '@/components/BrandHeader';
 
 const STORAGE_WA_PLANTILLA_KEY = 'accesomovil_wa_plantilla_v1';
 const PLANTILLA_WA_DEFAULT =
@@ -38,7 +39,6 @@ function buildWhatsAppUrl(
   if (!colab.telefono) return null;
   let digits = colab.telefono.replace(/\D+/g, '');
   if (!digits) return null;
-  // Normalizar teléfonos móviles argentinos si vienen locales (ej. 381xxxxxxx o 15xxxxxxx)
   if (digits.length === 10) {
     digits = `549${digits}`;
   } else if (digits.startsWith('54') && !digits.startsWith('549') && digits.length >= 12) {
@@ -52,6 +52,7 @@ export default function PanelOperadorEnVivo() {
   const [identificador, setIdentificador] = useState('');
   const [pin, setPin] = useState('');
   const [session, setSession] = useState<AdminSession | null>(null);
+  const [organizacion, setOrganizacion] = useState<OrganizacionOperadorInfo | null>(null);
   const [error, setError] = useState('');
 
   const [sucursales, setSucursales] = useState<{ id: number; nombre: string }[]>([]);
@@ -95,6 +96,7 @@ export default function PanelOperadorEnVivo() {
           if (!silencioso) setError('');
           const res = await obtenerEstadoOnlineColaboradores({ identificador, pin });
           setSession(res.session);
+          setOrganizacion(res.organizacion ?? null);
           setSucursales(res.sucursales);
           setColaboradores(res.colaboradores);
           setActualizadoHora(res.actualizadoHora);
@@ -114,7 +116,6 @@ export default function PanelOperadorEnVivo() {
     [identificador, pin]
   );
 
-  // Auto-actualización cada 30 segundos mientras esté abierta la pantalla del operador
   useEffect(() => {
     if (!session || !autoRefresh) return;
     const timer = setInterval(() => {
@@ -176,9 +177,9 @@ export default function PanelOperadorEnVivo() {
         <section className="mx-auto my-auto w-full max-w-sm">
           <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm space-y-6">
             <div className="border-b border-slate-100 pb-4">
-              <h1 className="text-lg font-semibold text-slate-900">Personal en Turno (En Vivo)</h1>
+              <h1 className="text-lg font-semibold text-slate-900">Monitor En Vivo</h1>
               <p className="text-xs text-slate-500 mt-1">
-                Ingresá tu usuario operador y PIN para consultar qué colaboradores están activos ahora.
+                Consultá en tiempo real quién está trabajando en cada sucursal y quién está disponible.
               </p>
             </div>
 
@@ -187,33 +188,32 @@ export default function PanelOperadorEnVivo() {
                 <label className="block text-xs font-medium text-slate-700 mb-1">Correo del operador</label>
                 <input
                   type="email"
-                  placeholder="operador@empresa.com (o vacío para PIN maestro)"
+                  placeholder="Opcional para Dirección General"
                   value={identificador}
                   onChange={(e) => setIdentificador(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">PIN de acceso</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">PIN de seguridad</label>
                 <input
                   type="password"
                   inputMode="numeric"
                   placeholder="••••"
                   value={pin}
                   onChange={(e) => setPin(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && consultarEstado(false)}
+                  onKeyDown={(e) => e.key === 'Enter' && consultarEstado()}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.35em] text-slate-900 focus:border-slate-900 focus:outline-none"
                 />
               </div>
             </div>
 
             <button
-              type="button"
-              onClick={() => consultarEstado(false)}
+              onClick={() => consultarEstado()}
               disabled={isPending}
               className="w-full rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-50"
             >
-              {isPending ? 'Ingresando...' : 'Abrir Monitor en Vivo'}
+              {isPending ? 'Conectando...' : 'Abrir Monitor En Vivo'}
             </button>
 
             {error && (
@@ -225,7 +225,7 @@ export default function PanelOperadorEnVivo() {
         </section>
 
         <footer className="mx-auto w-full max-w-sm text-center text-[11px] text-slate-400">
-          AccesoMóvil · Disponibilidad Operativa en Tiempo Real
+          AccesoMóvil Enterprise · Monitor Operativo en Tiempo Real
         </footer>
       </main>
     );
@@ -235,23 +235,12 @@ export default function PanelOperadorEnVivo() {
     <main className="min-h-screen bg-slate-50">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 md:px-8">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold tracking-wider text-white">
-              AM
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-semibold text-slate-900">Monitor de Personal en Turno</h1>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/20">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  En vivo
-                </span>
-              </div>
-              <p className="text-xs text-slate-500">
-                Operador: {session.nombre} · Última lectura: {actualizadoHora} hs
-              </p>
-            </div>
-          </div>
+          <BrandHeader
+            orgNombre={organizacion?.nombre ?? 'Monitor En Vivo'}
+            branding={organizacion?.branding}
+            subtitulo={`Monitor En Vivo · Actualizado ${actualizadoHora} hs`}
+            badgeText={session.rol}
+          />
 
           <div className="flex flex-wrap items-center gap-2.5">
             <label className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 cursor-pointer">
@@ -261,15 +250,14 @@ export default function PanelOperadorEnVivo() {
                 onChange={(e) => setAutoRefresh(e.target.checked)}
                 className="rounded border-slate-300"
               />
-              Auto-actualizar (30s)
+              Auto 30s
             </label>
             <button
-              type="button"
-              onClick={() => consultarEstado(false)}
+              onClick={() => consultarEstado()}
               disabled={isPending}
-              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              {isPending ? 'Actualizando...' : 'Actualizar ahora'}
+              {isPending ? 'Actualizando...' : 'Actualizar'}
             </button>
             <Link
               href="/panel"
@@ -278,11 +266,10 @@ export default function PanelOperadorEnVivo() {
               Panel Admin
             </Link>
             <button
-              type="button"
               onClick={() => {
                 setSession(null);
+                setOrganizacion(null);
                 setPin('');
-                setColaboradores([]);
               }}
               className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
             >
@@ -293,80 +280,69 @@ export default function PanelOperadorEnVivo() {
       </header>
 
       <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8">
-        {/* Tarjetas resumen clicables para filtrar rápido */}
+        {/* Resumen en tiempo real */}
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <button
             type="button"
             onClick={() => setFiltroSituacion('EN_TURNO')}
-            className={`rounded-xl border p-5 text-left transition-all ${
+            className={`rounded-2xl border p-4 text-left transition-all ${
               filtroSituacion === 'EN_TURNO'
-                ? 'border-emerald-600 bg-emerald-50/40 ring-1 ring-emerald-600'
+                ? 'border-emerald-500 bg-emerald-50/60 ring-1 ring-emerald-500'
                 : 'border-slate-200 bg-white hover:bg-slate-50'
             }`}
           >
             <p className="text-xs font-medium text-emerald-800">En Turno Ahora</p>
-            <p className="mt-2 font-mono text-3xl font-bold text-emerald-900">{conteos.enTurno}</p>
-            <p className="mt-1 text-[11px] text-slate-500">Disponibles para servicio</p>
+            <p className="mt-1 text-2xl font-bold text-emerald-950">{conteos.enTurno}</p>
           </button>
 
           <button
             type="button"
             onClick={() => setFiltroSituacion('SALIO_O_DESCANSO')}
-            className={`rounded-xl border p-5 text-left transition-all ${
+            className={`rounded-2xl border p-4 text-left transition-all ${
               filtroSituacion === 'SALIO_O_DESCANSO'
-                ? 'border-amber-600 bg-amber-50/40 ring-1 ring-amber-600'
+                ? 'border-amber-500 bg-amber-50/60 ring-1 ring-amber-500'
                 : 'border-slate-200 bg-white hover:bg-slate-50'
             }`}
           >
-            <p className="text-xs font-medium text-amber-800">En Descanso / Salió</p>
-            <p className="mt-2 font-mono text-3xl font-bold text-slate-900">{conteos.salioDescanso}</p>
-            <p className="mt-1 text-[11px] text-slate-500">Ya registraron salida hoy</p>
+            <p className="text-xs font-medium text-amber-800">Descanso / Salió</p>
+            <p className="mt-1 text-2xl font-bold text-amber-950">{conteos.salioDescanso}</p>
           </button>
 
           <button
             type="button"
             onClick={() => setFiltroSituacion('SIN_INGRESO_HOY')}
-            className={`rounded-xl border p-5 text-left transition-all ${
+            className={`rounded-2xl border p-4 text-left transition-all ${
               filtroSituacion === 'SIN_INGRESO_HOY'
-                ? 'border-slate-900 bg-slate-100/70 ring-1 ring-slate-900'
+                ? 'border-slate-900 bg-slate-100 ring-1 ring-slate-900'
                 : 'border-slate-200 bg-white hover:bg-slate-50'
             }`}
           >
             <p className="text-xs font-medium text-slate-600">Sin Ingreso Hoy</p>
-            <p className="mt-2 font-mono text-3xl font-bold text-slate-900">{conteos.sinIngreso}</p>
-            <p className="mt-1 text-[11px] text-slate-500">Entra más tarde o franco</p>
+            <p className="mt-1 text-2xl font-bold text-slate-900">{conteos.sinIngreso}</p>
           </button>
 
           <button
             type="button"
             onClick={() => setFiltroSituacion('TODOS')}
-            className={`rounded-xl border p-5 text-left transition-all ${
+            className={`rounded-2xl border p-4 text-left transition-all ${
               filtroSituacion === 'TODOS'
-                ? 'border-slate-900 bg-slate-100/70 ring-1 ring-slate-900'
+                ? 'border-slate-900 bg-slate-100 ring-1 ring-slate-900'
                 : 'border-slate-200 bg-white hover:bg-slate-50'
             }`}
           >
             <p className="text-xs font-medium text-slate-600">Dotación Total</p>
-            <p className="mt-2 font-mono text-3xl font-bold text-slate-900">{conteos.total}</p>
-            <p className="mt-1 text-[11px] text-slate-500">Ver toda la plantilla</p>
+            <p className="mt-1 text-2xl font-bold text-slate-900">{conteos.total}</p>
           </button>
         </div>
 
-        {/* Barra de filtros */}
-        <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-          <div className="grid gap-3 md:grid-cols-3">
-            <input
-              type="text"
-              placeholder="Buscar colaborador por nombre o correo..."
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
-            />
-            {!session.sucursal_id && (
+        {/* Barra de filtros y plantilla WhatsApp */}
+        <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <select
                 value={filtroSucursal}
                 onChange={(e) => setFiltroSucursal(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white text-slate-800 focus:border-slate-900 focus:outline-none"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800"
               >
                 <option value="TODAS">Todas las sucursales</option>
                 {sucursales.map((s) => (
@@ -375,165 +351,109 @@ export default function PanelOperadorEnVivo() {
                   </option>
                 ))}
               </select>
-            )}
-            <select
-              value={filtroSituacion}
-              onChange={(e) =>
-                setFiltroSituacion(e.target.value as 'TODOS' | EstadoColaboradorOnline['situacion'])
-              }
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white text-slate-800 focus:border-slate-900 focus:outline-none"
-            >
-              <option value="EN_TURNO">Solo En Turno (Disponibles)</option>
-              <option value="SALIO_O_DESCANSO">En Descanso / Salió</option>
-              <option value="SIN_INGRESO_HOY">Sin Ingreso Hoy (Entra más tarde / Franco)</option>
-              <option value="TODOS">Todos los colaboradores</option>
-            </select>
-          </div>
 
-          {/* Personalización del mensaje predefinido de WhatsApp */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-slate-600">
-                <span className="font-semibold text-slate-800">Mensaje predefinido WhatsApp:</span>{' '}
-                {!editandoPlantillaWa && (
-                  <span className="italic text-slate-500">"{plantillaWa}"</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {editandoPlantillaWa && (
-                  <button
-                    type="button"
-                    onClick={() => actualizarPlantillaWa(PLANTILLA_WA_DEFAULT)}
-                    className="text-[11px] font-medium text-slate-500 underline hover:text-slate-800"
-                  >
-                    Restaurar original
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setEditandoPlantillaWa((prev) => !prev)}
-                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  {editandoPlantillaWa ? 'Listo' : 'Personalizar mensaje'}
-                </button>
-              </div>
+              <input
+                type="search"
+                placeholder="Buscar colaborador..."
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                className="w-56 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
             </div>
 
-            {editandoPlantillaWa && (
-              <div className="space-y-1.5 pt-1">
-                <textarea
-                  rows={2}
-                  value={plantillaWa}
-                  onChange={(e) => actualizarPlantillaWa(e.target.value)}
-                  placeholder="Escribí el mensaje para WhatsApp..."
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
-                />
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                  <span>Variables disponibles (clic para insertar):</span>
-                  {['{nombre}', '{sucursal}', '{situacion}', '{hora}'].map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => actualizarPlantillaWa(`${plantillaWa} ${tag}`.trim())}
-                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => setEditandoPlantillaWa((v) => !v)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {editandoPlantillaWa ? 'Ocultar mensaje WhatsApp' : 'Personalizar WhatsApp'}
+            </button>
           </div>
 
-          {/* Tabla ejecutiva de disponibilidad */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="py-3 px-3">Colaborador</th>
-                  <th className="py-3 px-3">Situación Laboral</th>
-                  <th className="py-3 px-3">Sucursal</th>
-                  <th className="py-3 px-3">Detalle de Horario Hoy</th>
-                  <th className="py-3 px-3 text-right">Acumulado Hoy</th>
-                  <th className="py-3 px-3 text-right">Contacto</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filtrados.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-10 text-center text-xs text-slate-400">
-                      No hay colaboradores en esta situación para los filtros elegidos.
+          {editandoPlantillaWa && (
+            <div className="border-t border-slate-100 pt-3 space-y-1.5">
+              <label className="block text-[11px] font-medium text-slate-600">
+                Plantilla WhatsApp (variables: {'{nombre}'}, {'{sucursal}'}, {'{situacion}'}, {'{hora}'})
+              </label>
+              <input
+                type="text"
+                value={plantillaWa}
+                onChange={(e) => actualizarPlantillaWa(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Listado en vivo */}
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Colaborador</th>
+                <th className="px-4 py-3">Sucursal</th>
+                <th className="px-4 py-3">Estado</th>
+                <th className="px-4 py-3">Última Marca</th>
+                <th className="px-4 py-3 text-right">Contacto</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtrados.map((c) => {
+                const waUrl = buildWhatsAppUrl(c, plantillaWa);
+                return (
+                  <tr key={c.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3">
+                      <p className="font-semibold text-slate-900">{c.nombre}</p>
+                      <p className="text-[11px] text-slate-500">{c.email}</p>
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">{c.sucursalActual}</td>
+                    <td className="px-4 py-3">
+                      {c.situacion === 'EN_TURNO' ? (
+                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                          En turno
+                        </span>
+                      ) : c.situacion === 'SALIO_O_DESCANSO' ? (
+                        <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                          Salió / Descanso
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                          Sin ingreso hoy
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-slate-700">
+                      {c.ultimaMarcaHora
+                        ? `${c.ultimaMarcaTipo === 'entrada' ? 'Entrada' : 'Salida'} ${c.ultimaMarcaHora} hs`
+                        : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {waUrl ? (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                        >
+                          WhatsApp
+                        </a>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">Sin teléfono</span>
+                      )}
                     </td>
                   </tr>
-                ) : (
-                  filtrados.map((c) => (
-                    <tr key={c.empleadoId} className="hover:bg-slate-50/80">
-                      <td className="py-3.5 px-3">
-                        <p className="font-semibold text-slate-900">{c.nombre}</p>
-                        <p className="text-xs text-slate-500">{c.email}</p>
-                      </td>
-                      <td className="py-3.5 px-3">
-                        {c.situacion === 'EN_TURNO' && (
-                          <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-600/20">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            En turno
-                          </span>
-                        )}
-                        {c.situacion === 'SALIO_O_DESCANSO' && (
-                          <span className="inline-flex items-center rounded-md bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-600/20">
-                            En descanso / Salió
-                          </span>
-                        )}
-                        {c.situacion === 'SIN_INGRESO_HOY' && (
-                          <span className="inline-flex items-center rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-                            Sin ingreso hoy
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-3 text-xs font-medium text-slate-700">{c.sucursalActual}</td>
-                      <td className="py-3.5 px-3 text-xs text-slate-600">
-                        {c.situacion === 'EN_TURNO' && (
-                          <span>
-                            Ingresó a las <strong className="font-mono text-slate-900">{c.horaEntradaActual} hs</strong>{' '}
-                            <span className="text-slate-400">({c.tiempoEnTurnoTexto} en curso)</span>
-                          </span>
-                        )}
-                        {c.situacion === 'SALIO_O_DESCANSO' && (
-                          <span>
-                            Última salida a las <strong className="font-mono text-slate-900">{c.ultimaMarcaHora} hs</strong>
-                          </span>
-                        )}
-                        {c.situacion === 'SIN_INGRESO_HOY' && (
-                          <span className="text-slate-400">Aún no registró entrada en la jornada</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-3 text-right font-mono text-xs font-semibold text-slate-800">
-                        {c.horasAcumuladasTexto}
-                      </td>
-                      <td className="py-3.5 px-3 text-right">
-                        {(() => {
-                          const waHref = buildWhatsAppUrl(c, plantillaWa);
-                          if (!waHref) {
-                            return <span className="text-[11px] text-slate-400">Sin número</span>;
-                          }
-                          return (
-                            <a
-                              href={waHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                            >
-                              WhatsApp ↗
-                            </a>
-                          );
-                        })()}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                );
+              })}
+
+              {filtrados.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500">
+                    No hay colaboradores en esta vista.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </main>

@@ -354,7 +354,7 @@ function KioscoContenido() {
                 {identidad ? `${empresaNombre} · QR en espera` : 'Código QR en espera'}
               </p>
               <p className="text-xs text-slate-400">
-                Presioná el botón para emitir un código de 1 minuto cuando haya un colaborador listo para marcar.
+                Presioná el botón para emitir un código cuando haya un colaborador listo para marcar.
               </p>
             </div>
 
@@ -364,7 +364,7 @@ function KioscoContenido() {
               disabled={generando}
               className="w-full rounded-2xl bg-white px-6 py-4 text-base font-bold text-slate-950 shadow-lg transition hover:bg-slate-200 active:scale-[0.99] disabled:opacity-50"
             >
-              {generando ? 'Generando QR...' : 'Generar Código QR (1 min)'}
+              {generando ? 'Generando QR...' : 'Generar Código QR'}
             </button>
 
             {keyActiva && (

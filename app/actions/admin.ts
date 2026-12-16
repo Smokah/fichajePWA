@@ -3,6 +3,12 @@
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { normalizeEmail, normalizeName, sha256Hex } from '@/lib/validators';
 import type { OrganizacionLicencia } from '@/components/GuardiaLicencia';
+import {
+  mergeBranding,
+  mergeLicenseMessages,
+  type TenantBranding,
+  type TenantLicenseMessages,
+} from '@/lib/tenant-config';
 
 export interface AdminSession {
   id: string;
@@ -64,18 +70,22 @@ async function obtenerOrganizacionSiAplica(organizationId: string | null): Promi
   const supabase = getSupabaseAdmin();
   const { data: org, error } = await supabase
     .from('organizaciones')
-    .select('id, nombre, slug, license_status, expires_at, max_sucursales, max_empleados')
+    .select('id, nombre, slug, plan_id, billing_cycle_days, license_status, expires_at, max_sucursales, max_empleados, branding, license_messages')
     .eq('id', organizationId)
     .maybeSingle();
 
   if (error || !org) {
     throw new Error('No se encontró la organización asociada a este usuario.');
   }
-  return org as OrganizacionLicencia;
+  return {
+    ...org,
+    branding: mergeBranding(org.branding),
+    license_messages: mergeLicenseMessages(org.license_messages),
+  } as OrganizacionLicencia;
 }
 
 function exigirPanelHabilitado(org: OrganizacionLicencia | null) {
-  if (!org) return; // Superadmin global sin tenant fijo
+  if (!org) return;
   if (org.license_status === 'suspended') {
     throw new Error('Licencia suspendida. Regularizá el abono para operar el panel.');
   }
@@ -203,6 +213,42 @@ export async function obtenerDatosAdministrativos(
     fichajes,
     usuariosAdmin: adminsRes.data ?? [],
   };
+}
+
+// --- CONFIGURACIÓN DE IDENTIDAD / BRANDING DE LA EMPRESA CLIENTE ---
+
+export async function actualizarBrandingEmpresaCliente(
+  credenciales: { identificador: string; pin: string },
+  datos: {
+    branding: TenantBranding;
+    license_messages?: TenantLicenseMessages;
+  }
+) {
+  const { session } = await verificarAutorizacion(credenciales);
+  if (!session.organization_id) {
+    throw new Error('Operación aplicable únicamente a una organización cliente.');
+  }
+  if (session.rol !== 'superadmin' && session.rol !== 'administrativo') {
+    throw new Error('No tenés permisos para editar la configuración de la empresa.');
+  }
+
+  const supabase = getSupabaseAdmin();
+  const updatePayload: Record<string, unknown> = {
+    branding: mergeBranding(datos.branding),
+    updated_at: new Date().toISOString(),
+  };
+
+  if (datos.license_messages) {
+    updatePayload.license_messages = mergeLicenseMessages(datos.license_messages);
+  }
+
+  const { error } = await supabase
+    .from('organizaciones')
+    .update(updatePayload)
+    .eq('id', session.organization_id);
+
+  if (error) throw new Error('Error guardando datos de la empresa: ' + error.message);
+  return { success: true };
 }
 
 // --- CRUD EMPLEADOS ---

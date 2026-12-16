@@ -1,17 +1,29 @@
 "use client";
 
 import React from "react";
+import {
+  type EstadoLicencia,
+  type TenantBranding,
+  type TenantLicenseMessages,
+  mergeBranding,
+  mergeLicenseMessages,
+  interpolarMensajeLicencia,
+} from "@/lib/tenant-config";
 
-export type EstadoLicencia = "active" | "grace_period" | "suspended";
+export type { EstadoLicencia };
 
 export interface OrganizacionLicencia {
   id: string;
   nombre: string;
   slug?: string;
+  plan_id?: string;
+  billing_cycle_days?: number;
   license_status: EstadoLicencia;
   expires_at: string;
   max_sucursales: number;
   max_empleados: number;
+  branding?: Partial<TenantBranding> | null;
+  license_messages?: Partial<TenantLicenseMessages> | null;
 }
 
 interface GuardiaLicenciaProps {
@@ -27,10 +39,13 @@ export const GuardiaLicencia: React.FC<GuardiaLicenciaProps> = ({
   onCerrarSesion,
   children,
 }) => {
-  // Si es superadmin global (org === null), pasa sin restricciones de tenant
   if (!org) {
     return <>{children}</>;
   }
+
+  const branding = mergeBranding(org.branding);
+  const mensajes = mergeLicenseMessages(org.license_messages);
+  const nombreMostrar = branding.nombre_fantasia || org.nombre;
 
   const fechaVencimiento = new Date(org.expires_at);
   const ahora = new Date();
@@ -41,24 +56,36 @@ export const GuardiaLicencia: React.FC<GuardiaLicenciaProps> = ({
     timeZone: "America/Argentina/Tucuman",
   });
 
+  const vars = {
+    fecha: fechaFormateada,
+    dias: diasRestantes,
+    empresa: nombreMostrar,
+  };
+
   // 1. Suspendida: bloquea panel administrativo y fichaje
   if (org.license_status === "suspended") {
     return (
       <div className="mx-auto my-12 max-w-lg rounded-2xl border border-rose-300 bg-rose-50 p-7 text-rose-950 shadow-sm">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <span className="rounded-md bg-rose-200/80 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-rose-900">
             Licencia Suspendida
           </span>
-          <span className="text-xs font-medium text-rose-800">{org.nombre}</span>
+          <span className="text-xs font-medium text-rose-800">{nombreMostrar}</span>
         </div>
-        <h2 className="mt-4 text-lg font-bold">Servicio pausado por falta de pago</h2>
+        <h2 className="mt-4 text-lg font-bold">
+          {interpolarMensajeLicencia(mensajes.suspendida_titulo, vars)}
+        </h2>
         <p className="mt-2 text-sm leading-relaxed">
-          El acceso al panel administrativo y el registro de nuevos fichajes se encuentran
-          suspendidos hasta regularizar el abono vigente (vencimiento: {fechaFormateada}).
+          {interpolarMensajeLicencia(mensajes.suspendida_cuerpo, vars)}
         </p>
         <p className="mt-3 text-xs text-rose-800">
-          Contactá a soporte comercial para rehabilitar la licencia de inmediato.
+          {interpolarMensajeLicencia(mensajes.suspendida_pie, vars)}
         </p>
+        {(branding.telefono_soporte || branding.email_soporte) && (
+          <p className="mt-2 text-xs font-medium text-rose-900">
+            Soporte: {[branding.telefono_soporte, branding.email_soporte].filter(Boolean).join(" · ")}
+          </p>
+        )}
         {onCerrarSesion && (
           <button
             onClick={onCerrarSesion}
@@ -75,20 +102,20 @@ export const GuardiaLicencia: React.FC<GuardiaLicenciaProps> = ({
   if (org.license_status === "grace_period" && modo === "admin") {
     return (
       <div className="mx-auto my-12 max-w-lg rounded-2xl border border-amber-300 bg-amber-50 p-7 text-amber-950 shadow-sm">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <span className="rounded-md bg-amber-200/80 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-900">
             Período de Gracia
           </span>
-          <span className="text-xs font-medium text-amber-800">{org.nombre}</span>
+          <span className="text-xs font-medium text-amber-800">{nombreMostrar}</span>
         </div>
-        <h2 className="mt-4 text-lg font-bold">Panel administrativo pausado</h2>
+        <h2 className="mt-4 text-lg font-bold">
+          {interpolarMensajeLicencia(mensajes.gracia_titulo, vars)}
+        </h2>
         <p className="mt-2 text-sm leading-relaxed">
-          Tu licencia venció el <strong>{fechaFormateada}</strong>. Mientras regularizás el pago,
-          el acceso a informes, altas y configuración permanece bloqueado.
+          {interpolarMensajeLicencia(mensajes.gracia_cuerpo, vars)}
         </p>
         <div className="mt-3 rounded-xl border border-amber-300/80 bg-white/70 p-3 text-xs font-medium text-amber-950">
-          Operación garantizada: tus colaboradores siguen pudiendo registrar sus fichajes con
-          normalidad.
+          {interpolarMensajeLicencia(mensajes.gracia_pie, vars)}
         </div>
         {onCerrarSesion && (
           <button
@@ -114,10 +141,8 @@ export const GuardiaLicencia: React.FC<GuardiaLicenciaProps> = ({
       {mostrarAvisoVencimiento && (
         <div className="mx-auto max-w-6xl px-4 pt-4 md:px-8 print:hidden">
           <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
-            <strong>Aviso de vencimiento ({org.nombre}):</strong> Tu licencia vence el{" "}
-            <strong>{fechaFormateada}</strong> (
-            {diasRestantes === 0 ? "hoy" : `en ${diasRestantes} día(s)`}). Coordiná la renovación
-            para evitar la pausa del panel de gestión.
+            <strong>Aviso de vencimiento ({nombreMostrar}):</strong>{" "}
+            {interpolarMensajeLicencia(mensajes.aviso_vencimiento, vars)}
           </div>
         </div>
       )}

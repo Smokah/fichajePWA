@@ -7,10 +7,12 @@ import { ReportesTab } from '@/components/panel/ReportesTab';
 import { RegistrosTab } from '@/components/panel/RegistrosTab';
 import { SucursalesEmpleadosTab } from '@/components/panel/SucursalesEmpleadosTab';
 import { UsuariosAdminTab } from '@/components/panel/UsuariosAdminTab';
+import { ConfiguracionEmpresaTab } from '@/components/panel/ConfiguracionEmpresaTab';
 import { AyudaYDemoButtons } from '@/components/AyudaYDemo';
 import { GuardiaLicencia, type OrganizacionLicencia } from '@/components/GuardiaLicencia';
+import { mergeBranding } from '@/lib/tenant-config';
 
-type TabKey = 'reportes' | 'registros' | 'sucursales' | 'admins';
+type TabKey = 'reportes' | 'registros' | 'sucursales' | 'admins' | 'empresa';
 
 function getFechaArgentinaISO(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -142,6 +144,8 @@ export default function PanelAdministrativo() {
   }
 
   const esSuperadminGlobal = session.rol === 'superadmin' && session.organization_id === null;
+  const branding = organizacion ? mergeBranding(organizacion.branding) : null;
+  const tituloEmpresa = branding?.nombre_fantasia || organizacion?.nombre || 'Gestión de Asistencia';
 
   return (
     <main className="min-h-screen bg-slate-50">
@@ -149,19 +153,31 @@ export default function PanelAdministrativo() {
         <header className="border-b border-slate-200 bg-white print:border-none">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 md:px-8">
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold tracking-wider text-white">
-                AM
-              </div>
+              {branding?.logo_url ? (
+                <img
+                  src={branding.logo_url}
+                  alt={tituloEmpresa}
+                  className="h-9 w-auto max-w-[120px] rounded-md object-contain"
+                />
+              ) : (
+                <div
+                  style={{ backgroundColor: branding?.color_primario || '#0f172a' }}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-xs font-bold tracking-wider text-white"
+                >
+                  AM
+                </div>
+              )}
               <div>
                 <div className="flex items-center gap-2">
-                  <h1 className="text-base font-semibold text-slate-900">
-                    {organizacion ? organizacion.nombre : 'Gestión de Asistencia'}
-                  </h1>
+                  <h1 className="text-base font-semibold text-slate-900">{tituloEmpresa}</h1>
                   <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium capitalize text-slate-700 ring-1 ring-inset ring-slate-300/60">
                     {session.rol}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">{session.nombre}</p>
+                <p className="text-xs text-slate-500">
+                  {session.nombre}
+                  {branding?.cuit ? ` · CUIT ${branding.cuit}` : ''}
+                </p>
               </div>
             </div>
 
@@ -241,57 +257,71 @@ export default function PanelAdministrativo() {
                   Operadores Administrativos
                 </button>
               )}
+              {organizacion && (session.rol === 'superadmin' || session.rol === 'administrativo') && (
+                <button
+                  onClick={() => setTab('empresa')}
+                  className={`whitespace-nowrap border-b-2 py-3 text-xs font-semibold transition-colors ${
+                    tab === 'empresa'
+                      ? 'border-slate-900 text-slate-900'
+                      : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                  }`}
+                >
+                  Empresa y Marca
+                </button>
+              )}
             </nav>
           </div>
         </header>
 
         <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8">
-          <div className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-4 print:hidden">
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha desde</label>
-              <input
-                type="date"
-                value={fechaDesde}
-                onChange={(e) => {
-                  setFechaDesde(e.target.value);
-                  cargarDatos(e.target.value, fechaHasta, sucursalFiltro);
-                }}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha hasta</label>
-              <input
-                type="date"
-                value={fechaHasta}
-                onChange={(e) => {
-                  setFechaHasta(e.target.value);
-                  cargarDatos(fechaDesde, e.target.value, sucursalFiltro);
-                }}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
-              />
-            </div>
-            {!session.sucursal_id && (
+          {tab !== 'empresa' && (
+            <div className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-4 print:hidden">
               <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Sucursal</label>
-                <select
-                  value={sucursalFiltro}
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha desde</label>
+                <input
+                  type="date"
+                  value={fechaDesde}
                   onChange={(e) => {
-                    setSucursalFiltro(e.target.value);
-                    cargarDatos(fechaDesde, fechaHasta, e.target.value);
+                    setFechaDesde(e.target.value);
+                    cargarDatos(e.target.value, fechaHasta, sucursalFiltro);
                   }}
-                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 bg-white focus:border-slate-900 focus:outline-none"
-                >
-                  <option value="TODAS">Todas las sucursales</option>
-                  {datos.sucursales.map((s) => (
-                    <option key={s.id} value={String(s.id)}>
-                      {s.nombre}
-                    </option>
-                  ))}
-                </select>
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
+                />
               </div>
-            )}
-          </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Fecha hasta</label>
+                <input
+                  type="date"
+                  value={fechaHasta}
+                  onChange={(e) => {
+                    setFechaHasta(e.target.value);
+                    cargarDatos(fechaDesde, e.target.value, sucursalFiltro);
+                  }}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+              {!session.sucursal_id && (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Sucursal</label>
+                  <select
+                    value={sucursalFiltro}
+                    onChange={(e) => {
+                      setSucursalFiltro(e.target.value);
+                      cargarDatos(fechaDesde, fechaHasta, e.target.value);
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-800 bg-white focus:border-slate-900 focus:outline-none"
+                  >
+                    <option value="TODAS">Todas las sucursales</option>
+                    {datos.sucursales.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
 
           {tab === 'reportes' && (
             <ReportesTab
@@ -324,6 +354,14 @@ export default function PanelAdministrativo() {
               credenciales={{ identificador, pin }}
               usuariosAdmin={datos.usuariosAdmin}
               sucursales={datos.sucursales}
+              onRefresh={() => cargarDatos()}
+            />
+          )}
+
+          {tab === 'empresa' && organizacion && (
+            <ConfiguracionEmpresaTab
+              credenciales={{ identificador, pin }}
+              organizacion={organizacion}
               onRefresh={() => cargarDatos()}
             />
           )}

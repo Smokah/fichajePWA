@@ -3,29 +3,35 @@
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { autenticarAdmin } from "./admin";
 import { normalizeEmail, normalizeName, sha256Hex } from "@/lib/validators";
-
-export type PlanKey = "inicial" | "crecimiento" | "empresa" | "custom";
-export type LicenseStatus = "active" | "grace_period" | "suspended";
+import {
+  CATALOGO_PLANES,
+  DEFAULT_BRANDING,
+  DEFAULT_LICENSE_MESSAGES,
+  mergeBranding,
+  mergeLicenseMessages,
+  type PlanKey,
+  type EstadoLicencia,
+  type TenantBranding,
+  type TenantLicenseMessages,
+} from "@/lib/tenant-config";
 
 export interface OrganizacionMaestro {
   id: string;
   nombre: string;
   slug: string;
-  license_status: LicenseStatus;
+  plan_id: PlanKey;
+  billing_cycle_days: number;
+  license_status: EstadoLicencia;
   expires_at: string;
   max_sucursales: number;
   max_empleados: number;
+  branding: TenantBranding;
+  license_messages: TenantLicenseMessages;
   created_at: string;
   updated_at?: string;
   sucursales_activas: number;
   empleados_activos: number;
 }
-
-const PLAN_LIMITS: Record<Exclude<PlanKey, "custom">, { max_sucursales: number; max_empleados: number }> = {
-  inicial: { max_sucursales: 1, max_empleados: 15 },
-  crecimiento: { max_sucursales: 3, max_empleados: 45 },
-  empresa: { max_sucursales: 8, max_empleados: 120 },
-};
 
 async function exigirSuperadminGlobal(credenciales: { identificador: string; pin: string }) {
   const session = await autenticarAdmin(credenciales.identificador, credenciales.pin);
@@ -64,6 +70,10 @@ export async function listarOrganizacionesMaestro(credenciales: {
 
     return {
       ...org,
+      plan_id: (org.plan_id ?? "inicial") as PlanKey,
+      billing_cycle_days: Number(org.billing_cycle_days) || 30,
+      branding: mergeBranding(org.branding),
+      license_messages: mergeLicenseMessages(org.license_messages),
       sucursales_activas: sucActivas,
       empleados_activos: empActivos,
     };
@@ -83,6 +93,7 @@ export async function crearOrganizacionMaestro(
     admin_email: string;
     admin_pin: string;
     sucursal_inicial?: string;
+    branding?: Partial<TenantBranding>;
   }
 ) {
   await exigirSuperadminGlobal(credenciales);
@@ -106,19 +117,31 @@ export async function crearOrganizacionMaestro(
           max_sucursales: Math.max(1, Number(datos.max_sucursales) || 1),
           max_empleados: Math.max(1, Number(datos.max_empleados) || 10),
         }
-      : PLAN_LIMITS[datos.plan];
+      : {
+          max_sucursales: CATALOGO_PLANES[datos.plan].max_sucursales,
+          max_empleados: CATALOGO_PLANES[datos.plan].max_empleados,
+        };
 
   const expiresAt = new Date(Date.now() + dias * 86400 * 1000).toISOString();
+  const brandingInicial = mergeBranding({
+    ...DEFAULT_BRANDING,
+    nombre_fantasia: nombre,
+    ...(datos.branding ?? {}),
+  });
 
   const { data: org, error: orgErr } = await supabase
     .from("organizaciones")
     .insert({
       nombre,
       slug,
+      plan_id: datos.plan,
+      billing_cycle_days: dias,
       license_status: "active",
       expires_at: expiresAt,
       max_sucursales: limits.max_sucursales,
       max_empleados: limits.max_empleados,
+      branding: brandingInicial,
+      license_messages: DEFAULT_LICENSE_MESSAGES,
     })
     .select()
     .single();
@@ -179,26 +202,75 @@ export async function crearOrganizacionMaestro(
   return { ok: true, organization_id: org.id };
 }
 
-export async function renovarLicenciaMaestro(
+/**
+ * Cambia únicamente el estado de la licencia ('active' | 'grace_period' | 'suspended')
+ * SIN sumar días adicionales. Si la licencia ya estaba vencida y se pasa a 'active',
+ * aplica los días correspondientes al ciclo del plan adquirido (billing_cycle_days).
+ */
+export async function cambiarEstadoLicenciaMaestro(
   credenciales: { identificador: string; pin: string },
   organizationId: string,
-  diasASumar = 30
+  nuevoEstado: EstadoLicencia
+) {
+  await exigirSuperadminGlobal(credenciales);
+  if (!["active", "grace_period", "suspended"].includes(nuevoEstado)) {
+    throw new Error("Estado de licencia inválido.");
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data: org, error: fetchErr } = await supabase
+    .from("organizaciones")
+    .select("id, expires_at, billing_cycle_days")
+    .eq("id", organizationId)
+    .single();
+
+  if (fetchErr || !org) throw new Error("Organización no encontrada.");
+
+  const updatePayload: Record<string, unknown> = {
+    license_status: nuevoEstado,
+    updated_at: new Date().toISOString(),
+  };
+
+  // Solo si se activa una licencia que ya había vencido, se asignan los días del ciclo del plan adquirido
+  if (nuevoEstado === "active" && new Date(org.expires_at).getTime() <= Date.now()) {
+    const diasPlan = Math.max(1, Number(org.billing_cycle_days) || 30);
+    updatePayload.expires_at = new Date(Date.now() + diasPlan * 86400 * 1000).toISOString();
+  }
+
+  const { error } = await supabase
+    .from("organizaciones")
+    .update(updatePayload)
+    .eq("id", organizationId);
+
+  if (error) throw new Error(error.message);
+  return { ok: true };
+}
+
+/**
+ * Renueva un nuevo ciclo según el plan adquirido (billing_cycle_days),
+ * sumando desde el vencimiento vigente (o desde hoy si ya estaba vencida).
+ */
+export async function renovarCicloPlanMaestro(
+  credenciales: { identificador: string; pin: string },
+  organizationId: string,
+  diasCustom?: number
 ) {
   await exigirSuperadminGlobal(credenciales);
   const supabase = getSupabaseAdmin();
 
   const { data: org, error } = await supabase
     .from("organizaciones")
-    .select("id, expires_at")
+    .select("id, expires_at, billing_cycle_days")
     .eq("id", organizationId)
     .single();
 
   if (error || !org) throw new Error("Organización no encontrada.");
 
+  const diasASumar = Math.max(1, Number(diasCustom) || Number(org.billing_cycle_days) || 30);
   const nowMs = Date.now();
   const currentExpMs = new Date(org.expires_at).getTime();
   const baseMs = currentExpMs > nowMs ? currentExpMs : nowMs;
-  const nextExpiresAt = new Date(baseMs + Math.max(1, diasASumar) * 86400 * 1000).toISOString();
+  const nextExpiresAt = new Date(baseMs + diasASumar * 86400 * 1000).toISOString();
 
   const { error: updErr } = await supabase
     .from("organizaciones")
@@ -210,43 +282,25 @@ export async function renovarLicenciaMaestro(
     .eq("id", organizationId);
 
   if (updErr) throw new Error(updErr.message);
-  return { ok: true, expires_at: nextExpiresAt };
+  return { ok: true, expires_at: nextExpiresAt, dias_aplicados: diasASumar };
 }
 
-export async function cambiarEstadoLicenciaMaestro(
+export async function actualizarPlanYCuposMaestro(
   credenciales: { identificador: string; pin: string },
   organizationId: string,
-  nuevoEstado: LicenseStatus
-) {
-  await exigirSuperadminGlobal(credenciales);
-  if (!["active", "grace_period", "suspended"].includes(nuevoEstado)) {
-    throw new Error("Estado de licencia inválido.");
+  datos: {
+    plan_id: PlanKey;
+    max_sucursales: number;
+    max_empleados: number;
+    billing_cycle_days: number;
   }
-
-  const supabase = getSupabaseAdmin();
-  const { error } = await supabase
-    .from("organizaciones")
-    .update({
-      license_status: nuevoEstado,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", organizationId);
-
-  if (error) throw new Error(error.message);
-  return { ok: true };
-}
-
-export async function actualizarCuposMaestro(
-  credenciales: { identificador: string; pin: string },
-  organizationId: string,
-  maxSucursales: number,
-  maxEmpleados: number
 ) {
   await exigirSuperadminGlobal(credenciales);
   const supabase = getSupabaseAdmin();
 
-  const cleanSuc = Math.max(1, Number(maxSucursales) || 1);
-  const cleanEmp = Math.max(1, Number(maxEmpleados) || 1);
+  const cleanSuc = Math.max(1, Number(datos.max_sucursales) || 1);
+  const cleanEmp = Math.max(1, Number(datos.max_empleados) || 1);
+  const cleanDias = Math.max(1, Number(datos.billing_cycle_days) || 30);
 
   const [{ count: sucActivas }, { count: empActivos }] = await Promise.all([
     supabase
@@ -270,12 +324,38 @@ export async function actualizarCuposMaestro(
   const { error } = await supabase
     .from("organizaciones")
     .update({
+      plan_id: datos.plan_id,
       max_sucursales: cleanSuc,
       max_empleados: cleanEmp,
+      billing_cycle_days: cleanDias,
       updated_at: new Date().toISOString(),
     })
     .eq("id", organizationId);
 
   if (error) throw new Error(error.message);
+  return { ok: true };
+}
+
+export async function actualizarConfiguracionEmpresaMaestro(
+  credenciales: { identificador: string; pin: string },
+  organizationId: string,
+  datos: {
+    branding: TenantBranding;
+    license_messages: TenantLicenseMessages;
+  }
+) {
+  await exigirSuperadminGlobal(credenciales);
+  const supabase = getSupabaseAdmin();
+
+  const { error } = await supabase
+    .from("organizaciones")
+    .update({
+      branding: mergeBranding(datos.branding),
+      license_messages: mergeLicenseMessages(datos.license_messages),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", organizationId);
+
+  if (error) throw new Error("Error guardando configuración de empresa: " + error.message);
   return { ok: true };
 }

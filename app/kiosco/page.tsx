@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, Suspense } from 'react';
+import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import QRCode from 'qrcode';
 import { emitirQrDinamicoKiosco, verificarEstadoQrKiosco } from '../actions/kiosco';
@@ -8,11 +8,20 @@ import {
   obtenerIdentidadKioscoPorClave,
   type IdentidadKiosco,
 } from '../actions/kiosco-brand';
+import { registrarHeartbeatKiosco } from '../actions/kiosco-heartbeat';
 import { interpolarMensajeLicencia } from '@/lib/tenant-config';
 import { useServerClock } from '@/hooks/useServerClock';
-
-const STORAGE_KIOSK_KEY = 'accesomovil_kiosk_key_v1';
-const STORAGE_KIOSK_BRAND_KEY = 'accesomovil_kiosk_brand_v1';
+import {
+  STORAGE_KIOSK_BRAND_KEY,
+  persistirClaveKiosco,
+  leerClaveKioscoPersistida,
+  limpiarClaveKioscoPersistida,
+  leerPoolOffline,
+  guardarPoolOffline,
+  generarTokenOfflineLocal,
+  registrarQrOfflineEmitido,
+  contarQrOfflineEmitidos,
+} from '@/lib/kiosk-offline';
 
 function leerBrandCache(): IdentidadKiosco | null {
   try {
@@ -38,19 +47,44 @@ function KioscoContenido() {
   const [sucursalNombre, setSucursalNombre] = useState('');
   const [identidad, setIdentidad] = useState<IdentidadKiosco | null>(null);
   const [qrId, setQrId] = useState('');
+  const [qrEsOffline, setQrEsOffline] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [segundosRestantes, setSegundosRestantes] = useState(0);
   const [generando, setGenerando] = useState(false);
   const [ultimoFichajeAviso, setUltimoFichajeAviso] = useState('');
   const [error, setError] = useState('');
+  const [redOnline, setRedOnline] = useState(true);
+  const [offlineEmitidosCount, setOfflineEmitidosCount] = useState(0);
 
-  // Reloj sincronizado por red/NTP (no toma la hora de la BIOS)
+  const identidadRef = useRef<IdentidadKiosco | null>(null);
+  useEffect(() => {
+    identidadRef.current = identidad;
+  }, [identidad]);
+
   const {
     horaFormateada: reloj,
     getTrustedNowMs,
     sincronizado: relojSincronizado,
     fuente: fuenteReloj,
   } = useServerClock(45_000);
+
+  const enviarHeartbeat = useCallback(
+    async (clave: string, onlineFlag: boolean) => {
+      const clean = clave.trim();
+      if (!clean) return;
+      try {
+        await registrarHeartbeatKiosco({
+          kioskKey: clean,
+          isOnline: onlineFlag,
+          clockSource: fuenteReloj,
+          pendingOfflineQrs: contarQrOfflineEmitidos(),
+        });
+      } catch {
+        // ignorar si no hay red
+      }
+    },
+    [fuenteReloj]
+  );
 
   const cargarIdentidadKiosco = useCallback(async (clave: string) => {
     const clean = clave.trim();
@@ -63,67 +97,201 @@ function KioscoContenido() {
         guardarBrandCache(info);
       }
     } catch {
-      // mantener caché si hay falla transitoria
+      // mantener caché si no hay red
     }
   }, []);
 
+  const reponerPoolOffline = useCallback(
+    async (clave: string, infoActual: IdentidadKiosco | null) => {
+      if (!infoActual || typeof navigator === 'undefined' || !navigator.onLine) return;
+      const poolActual = leerPoolOffline();
+      if (poolActual.length >= 15) return;
+
+      const faltantes = 20 - poolActual.length;
+      const nuevos = [...poolActual];
+      const nowMs = getTrustedNowMs();
+
+      for (let i = 0; i < faltantes; i++) {
+        try {
+          const res = await emitirQrDinamicoKiosco(clave);
+          nuevos.push({
+            token: res.token,
+            sucursalId: infoActual.sucursal_id,
+            organizationId: infoActual.organization_id,
+            expiresAtMs: nowMs + 1000 * 60 * 60 * 12,
+            createdAtMs: nowMs,
+            source: 'server-pool',
+          });
+        } catch {
+          break;
+        }
+      }
+      guardarPoolOffline(nuevos);
+    },
+    [getTrustedNowMs]
+  );
+
   const generarNuevoQR = useCallback(
     async (clave: string) => {
+      const clean = clave.trim();
+      if (!clean) {
+        setError('Ingresá la clave de kiosco para activar la terminal.');
+        return;
+      }
+
+      persistirClaveKiosco(clean);
+      setKeyActiva(clean);
+      setError('');
+      setGenerando(true);
+
+      const sinRed = typeof navigator !== 'undefined' && !navigator.onLine;
+
       try {
-        setError('');
-        setGenerando(true);
-        const [res] = await Promise.all([
-          emitirQrDinamicoKiosco(clave),
-          cargarIdentidadKiosco(clave),
-        ]);
-        setKeyActiva(clave);
-        setSucursalNombre(res.sucursalNombre);
-        setQrId(res.qrId);
-        setSegundosRestantes(res.ttlSeconds);
+        if (!sinRed) {
+          const [res] = await Promise.all([
+            emitirQrDinamicoKiosco(clean),
+            cargarIdentidadKiosco(clean),
+          ]);
+          setSucursalNombre(res.sucursalNombre);
+          setQrId(res.qrId);
+          setQrEsOffline(false);
+          setSegundosRestantes(res.ttlSeconds);
+
+          const origin = typeof window !== 'undefined' ? window.location.origin : '';
+          const payload = `${origin}/?qr=${res.token}`;
+          const url = await QRCode.toDataURL(payload, {
+            width: 380,
+            margin: 2,
+            color: { dark: '#0f172a', light: '#ffffff' },
+          });
+          setQrDataUrl(url);
+          enviarHeartbeat(clean, true);
+          reponerPoolOffline(clean, identidadRef.current);
+          return;
+        }
+      } catch {
+        // Si falló la red durante el intento, caer transparentemente a contingencia offline
+      }
+
+      // Contingencia offline transparente para el colaborador
+      try {
+        const cached = identidadRef.current || leerBrandCache();
+        const nowMs = getTrustedNowMs();
+        const pool = leerPoolOffline();
+        let elegido = pool.shift();
+
+        if (!elegido) {
+          elegido = generarTokenOfflineLocal({
+            sucursalId: cached?.sucursal_id ?? 1,
+            organizationId: cached?.organization_id ?? null,
+            nowMs,
+            ttlSeconds: 180,
+          });
+        } else {
+          guardarPoolOffline(pool);
+        }
+
+        registrarQrOfflineEmitido(elegido);
+        setOfflineEmitidosCount(contarQrOfflineEmitidos());
+        setSucursalNombre(cached?.sucursal_nombre || 'Sucursal');
+        setQrId(elegido.token);
+        setQrEsOffline(true);
+        setSegundosRestantes(180);
 
         const origin = typeof window !== 'undefined' ? window.location.origin : '';
-        const payload = `${origin}/?qr=${res.token}`;
+        const payload = `${origin}/?qr=${encodeURIComponent(elegido.token)}`;
         const url = await QRCode.toDataURL(payload, {
           width: 380,
           margin: 2,
           color: { dark: '#0f172a', light: '#ffffff' },
         });
         setQrDataUrl(url);
-        window.localStorage.setItem(STORAGE_KIOSK_KEY, clave);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Error al generar el QR de sucursal.');
+        setRedOnline(false);
+      } catch {
+        setError('No se pudo generar el código QR.');
       } finally {
         setGenerando(false);
       }
     },
-    [cargarIdentidadKiosco]
+    [cargarIdentidadKiosco, enviarHeartbeat, getTrustedNowMs, reponerPoolOffline]
   );
+
+  // Asegurar que al terminar el try online también se apague `generando`
+  useEffect(() => {
+    if (qrDataUrl && generando) {
+      setGenerando(false);
+    }
+  }, [qrDataUrl, generando]);
 
   const limpiarQrActivo = useCallback(() => {
     setQrId('');
+    setQrEsOffline(false);
     setQrDataUrl('');
     setSegundosRestantes(0);
   }, []);
 
+  // Carga persistente de clave al reiniciar el tótem (URL > localStorage > cookie)
   useEffect(() => {
     const cachedBrand = leerBrandCache();
     if (cachedBrand) {
       setIdentidad(cachedBrand);
       setSucursalNombre(cachedBrand.sucursal_nombre);
     }
+    setOfflineEmitidosCount(contarQrOfflineEmitidos());
+
+    const onlineInicial = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setRedOnline(onlineInicial);
 
     const paramKey = searchParams.get('k') || searchParams.get('key');
-    const saved =
-      typeof window !== 'undefined' ? window.localStorage.getItem(STORAGE_KIOSK_KEY) : '';
+    const saved = typeof window !== 'undefined' ? leerClaveKioscoPersistida() : '';
     const inicial = (paramKey || saved || '').trim();
+
     if (inicial) {
+      persistirClaveKiosco(inicial);
       setKioskKey(inicial);
       setKeyActiva(inicial);
-      cargarIdentidadKiosco(inicial);
+      cargarIdentidadKiosco(inicial).then(() => {
+        reponerPoolOffline(inicial, identidadRef.current);
+      });
+      enviarHeartbeat(inicial, onlineInicial);
     }
-  }, [searchParams, cargarIdentidadKiosco]);
+  }, [searchParams, cargarIdentidadKiosco, reponerPoolOffline, enviarHeartbeat]);
 
-  // Cuenta regresiva del QR activo (1 minuto): al vencer vuelve al botón de generar
+  // Listeners de red + Heartbeat periódico cada 25 segundos para el Panel Admin
+  useEffect(() => {
+    const onOnline = () => {
+      setRedOnline(true);
+      if (keyActiva) {
+        cargarIdentidadKiosco(keyActiva);
+        reponerPoolOffline(keyActiva, identidadRef.current);
+        enviarHeartbeat(keyActiva, true);
+      }
+    };
+    const onOffline = () => {
+      setRedOnline(false);
+      if (keyActiva) {
+        enviarHeartbeat(keyActiva, false);
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const hbTimer = setInterval(() => {
+      if (!keyActiva) return;
+      const isNowOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      setRedOnline(isNowOnline);
+      enviarHeartbeat(keyActiva, isNowOnline);
+    }, 25_000);
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      clearInterval(hbTimer);
+    };
+  }, [keyActiva, cargarIdentidadKiosco, reponerPoolOffline, enviarHeartbeat]);
+
+  // Cuenta regresiva del QR activo
   useEffect(() => {
     if (!qrId || !qrDataUrl) return;
 
@@ -140,9 +308,9 @@ function KioscoContenido() {
     return () => clearInterval(interval);
   }, [qrId, qrDataUrl, limpiarQrActivo]);
 
-  // Verifica si el QR de un solo uso ya fue consumido por un colaborador; al usarse vuelve al botón
+  // Polling de consumo solo para QRs online
   useEffect(() => {
-    if (!qrId || !qrDataUrl) return;
+    if (!qrId || !qrDataUrl || qrEsOffline || !redOnline) return;
 
     const poll = setInterval(async () => {
       try {
@@ -165,7 +333,7 @@ function KioscoContenido() {
     }, 2000);
 
     return () => clearInterval(poll);
-  }, [qrId, qrDataUrl, limpiarQrActivo, getTrustedNowMs]);
+  }, [qrId, qrDataUrl, qrEsOffline, redOnline, limpiarQrActivo, getTrustedNowMs]);
 
   const b = identidad?.branding;
   const empresaNombre = identidad?.empresa_nombre || 'AccesoMóvil';
@@ -183,7 +351,6 @@ function KioscoContenido() {
 
   return (
     <main className="flex min-h-screen flex-col justify-between bg-slate-950 px-6 py-6 text-white">
-      {/* Cabecera con identidad visual de la empresa (logo, nombre, color primario y sede) */}
       <header className="mx-auto w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 shadow-lg">
         <div style={{ backgroundColor: colorPrimario }} className="h-1.5 w-full" />
 
@@ -220,7 +387,7 @@ function KioscoContenido() {
               <p className="mt-0.5 truncate text-xs text-slate-400">
                 {identidad
                   ? `Terminal Oficial de Asistencia${b?.direccion ? ` · ${b.direccion}` : ''}`
-                  : 'QR de un solo uso · Duración máxima 60 segundos'}
+                  : 'QR de un solo uso · Contingencia offline activa'}
               </p>
             </div>
           </div>
@@ -233,10 +400,10 @@ function KioscoContenido() {
               <p className="flex items-center justify-end gap-1.5 text-[11px] text-slate-400">
                 <span
                   className={`inline-block h-1.5 w-1.5 rounded-full ${
-                    relojSincronizado ? 'bg-emerald-400' : 'bg-amber-400'
+                    redOnline && relojSincronizado ? 'bg-emerald-400' : 'bg-amber-400'
                   }`}
                 />
-                <span>{fuenteReloj}</span>
+                <span>{redOnline ? fuenteReloj : 'Contingencia offline'}</span>
               </p>
             </div>
           </div>
@@ -244,7 +411,7 @@ function KioscoContenido() {
       </header>
 
       <section className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center justify-center py-6">
-        {licenciaSuspendida && identidad ? (
+        {licenciaSuspendida && identidad && redOnline ? (
           <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-rose-950/60 p-7 text-center space-y-3">
             <span className="inline-block rounded-md bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-rose-300">
               Terminal Pausada
@@ -277,7 +444,7 @@ function KioscoContenido() {
             <div>
               <h1 className="text-base font-semibold">Activar Terminal de Sucursal</h1>
               <p className="text-xs text-slate-400 mt-1">
-                Ingresá la clave de kiosco configurada en el panel administrativo para esta sede.
+                Ingresá la clave de kiosco una sola vez; quedará guardada aunque se reinicie el tótem.
               </p>
             </div>
 
@@ -295,13 +462,12 @@ function KioscoContenido() {
               disabled={generando}
               className="w-full rounded-xl bg-white py-3 text-sm font-semibold text-slate-950 hover:bg-slate-200 disabled:opacity-50"
             >
-              {generando ? 'Activando...' : 'Habilitar Kiosco y Generar Primer QR'}
+              {generando ? 'Activando...' : 'Habilitar Kiosco y Guardar Llave'}
             </button>
 
             {error && <p className="text-xs text-rose-400">{error}</p>}
           </div>
         ) : qrDataUrl ? (
-          /* QR ACTIVO (1 solo uso, hasta 60 segundos) */
           <div className="flex flex-col items-center space-y-5 text-center">
             <div className="rounded-3xl bg-white p-5 shadow-2xl space-y-3">
               {identidad && (
@@ -345,14 +511,13 @@ function KioscoContenido() {
             </button>
           </div>
         ) : (
-          /* ESTADO EN REPOSO: BOTÓN PARA GENERAR EL QR BAJO DEMANDA */
           <div className="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900 p-8 text-center space-y-5">
             <div className="space-y-1.5">
               <p className="text-base font-semibold text-white">
                 {identidad ? `${empresaNombre} · QR en espera` : 'Código QR en espera'}
               </p>
               <p className="text-xs text-slate-400">
-                Presioná el botón para emitir un código de 1 minuto cuando haya un colaborador listo para marcar.
+                Presioná el botón para emitir un código de asistencia (funciona incluso sin internet).
               </p>
             </div>
 
@@ -362,16 +527,15 @@ function KioscoContenido() {
               disabled={generando}
               className="w-full rounded-2xl bg-white px-6 py-4 text-base font-bold text-slate-950 shadow-lg transition hover:bg-slate-200 active:scale-[0.99] disabled:opacity-50"
             >
-              {generando ? 'Generando QR...' : 'Generar Código QR (1 min)'}
+              {generando ? 'Generando QR...' : 'Generar Código QR'}
             </button>
 
             {keyActiva && (
               <button
                 type="button"
                 onClick={() => {
-                  if (confirm('¿Cambiar la clave de sucursal vinculada a este kiosco?')) {
-                    window.localStorage.removeItem(STORAGE_KIOSK_KEY);
-                    window.localStorage.removeItem(STORAGE_KIOSK_BRAND_KEY);
+                  if (confirm('¿Desvincular y cambiar la clave de sucursal de este kiosco?')) {
+                    limpiarClaveKioscoPersistida();
                     setKeyActiva('');
                     setKioskKey('');
                     setIdentidad(null);
@@ -398,10 +562,13 @@ function KioscoContenido() {
       <footer className="mx-auto flex w-full max-w-2xl flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-4 text-[11px] text-slate-500">
         <span>
           {identidad
-            ? `${empresaNombre}${sedeActiva ? ` · ${sedeActiva}` : ''} · Terminal de Asistencia`
-            : 'AccesoMóvil Kiosk · Emisión bajo demanda'}
+            ? `${empresaNombre}${sedeActiva ? ` · ${sedeActiva}` : ''} · Llave vinculada`
+            : 'AccesoMóvil Kiosk · Contingencia offline'}
         </span>
-        {b?.cuit && <span>CUIT {b.cuit}</span>}
+        <span>
+          {offlineEmitidosCount > 0 ? `${offlineEmitidosCount} QR offline emitidos · ` : ''}
+          {b?.cuit ? `CUIT ${b.cuit}` : ''}
+        </span>
       </footer>
     </main>
   );

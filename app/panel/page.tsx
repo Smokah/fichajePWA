@@ -1,13 +1,18 @@
 "use client";
 
-import { useState, useTransition } from 'react';
+import { useCallback, useEffect, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { obtenerDatosAdministrativos, type AdminSession } from '../actions/admin';
+import {
+  obtenerEstadoKioscosAdmin,
+  type EstadoKioscoMonitor,
+} from '../actions/kiosco-heartbeat';
 import { ReportesTab } from '@/components/panel/ReportesTab';
 import { RegistrosTab } from '@/components/panel/RegistrosTab';
 import { SucursalesEmpleadosTab } from '@/components/panel/SucursalesEmpleadosTab';
 import { UsuariosAdminTab } from '@/components/panel/UsuariosAdminTab';
 import { ConfiguracionEmpresaTab } from '@/components/panel/ConfiguracionEmpresaTab';
+import { MonitorKioscosPanel } from '@/components/MonitorKioscosPanel';
 import { AyudaYDemoButtons } from '@/components/AyudaYDemo';
 import { GuardiaLicencia, type OrganizacionLicencia } from '@/components/GuardiaLicencia';
 import { BrandHeader } from '@/components/BrandHeader';
@@ -46,6 +51,9 @@ export default function PanelAdministrativo() {
     usuariosAdmin: any[];
   } | null>(null);
 
+  const [kioscos, setKioscos] = useState<EstadoKioscoMonitor[]>([]);
+  const [cargandoKioscos, setCargandoKioscos] = useState(false);
+
   const [isPending, startTransition] = useTransition();
 
   const cerrarSesion = () => {
@@ -53,9 +61,33 @@ export default function PanelAdministrativo() {
     setOrganizacion(null);
     setOrganizacionesDisponibles([]);
     setOrgFiltroGlobal('TODAS');
+    setKioscos([]);
     setDatos(null);
     setPin('');
   };
+
+  const refrescarKioscos = useCallback(
+    async (
+      credId = identificador,
+      credPin = pin,
+      orgFiltro = orgFiltroGlobal
+    ) => {
+      if (!credPin) return;
+      setCargandoKioscos(true);
+      try {
+        const estadoKioscos = await obtenerEstadoKioscosAdmin(
+          { identificador: credId, pin: credPin },
+          orgFiltro
+        );
+        setKioscos(estadoKioscos);
+      } catch {
+        // evitar romper el panel si falla consulta de heartbeats
+      } finally {
+        setCargandoKioscos(false);
+      }
+    },
+    [identificador, pin, orgFiltroGlobal]
+  );
 
   const cargarDatos = (
     customDesde = fechaDesde,
@@ -84,11 +116,20 @@ export default function PanelAdministrativo() {
           fichajes: res.fichajes,
           usuariosAdmin: res.usuariosAdmin,
         });
+        await refrescarKioscos(identificador, pin, customOrg);
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Credenciales inválidas');
       }
     });
   };
+
+  useEffect(() => {
+    if (!session || !datos) return;
+    const timer = setInterval(() => {
+      refrescarKioscos(identificador, pin, orgFiltroGlobal);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [session, datos, identificador, pin, orgFiltroGlobal, refrescarKioscos]);
 
   if (!session || !datos) {
     return (
@@ -159,6 +200,10 @@ export default function PanelAdministrativo() {
   }
 
   const esSuperadminGlobal = session.rol === 'superadmin' && session.organization_id === null;
+  const kioscosVisibles =
+    sucursalFiltro === 'TODAS' || session.sucursal_id
+      ? kioscos
+      : kioscos.filter((k) => String(k.sucursal_id) === String(sucursalFiltro));
 
   return (
     <main className="min-h-screen bg-slate-50">
@@ -344,6 +389,14 @@ export default function PanelAdministrativo() {
                 </div>
               )}
             </div>
+          )}
+
+          {tab !== 'empresa' && (
+            <MonitorKioscosPanel
+              kioscos={kioscosVisibles}
+              cargando={cargandoKioscos}
+              onActualizar={() => refrescarKioscos()}
+            />
           )}
 
           {tab === 'reportes' && (

@@ -187,8 +187,14 @@ function TerminalContenido() {
       if (!perfilActual && !brandActual) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       try {
-        const sucId = perfilActual?.sucursalId ?? brandActual?.sucursal_id ?? null;
-        const orgId = perfilActual?.organizationId ?? brandActual?.organization_id ?? null;
+        const brandExt = brandActual as
+          | (IdentidadPublicaEmpresa & {
+              sucursal_id?: number | null;
+              organization_id?: string | null;
+            })
+          | null;
+        const sucId = perfilActual?.sucursalId ?? brandExt?.sucursal_id ?? null;
+        const orgId = perfilActual?.organizationId ?? brandExt?.organization_id ?? null;
         const res = await consultarContingenciaHabilitadaSucursal(sucId, orgId, 5);
         setContingenciaInfo(res);
       } catch {

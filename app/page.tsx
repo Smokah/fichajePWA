@@ -10,16 +10,31 @@ import {
   obtenerSugerenciaTurno,
   iniciarRecuperacionSesionColaborador,
   verificarRecuperacionSesionColaborador,
-  sincronizarMarcaOfflineQR,
   obtenerUltimosMovimientosColaborador,
   type MovimientoColaboradorLectura,
 } from './actions/fichaje';
+import {
+  sincronizarMarcasContingencia,
+  type ItemContingenciaEntrada,
+} from './actions/fichaje-contingencia';
+import {
+  consultarContingenciaHabilitadaSucursal,
+} from './actions/kiosco-heartbeat';
 import {
   obtenerIdentidadEmpresaPublica,
   type IdentidadPublicaEmpresa,
 } from './actions/branding';
 import { QrScanner } from '@/components/QrScanner';
 import { AyudaColaboradorButton } from '@/components/AyudaColaborador';
+import { ContingenciaSinKioscoBox } from '@/components/ContingenciaSinKioscoBox';
+import {
+  parsearQrLocal,
+  leerColaUniversal,
+  guardarColaUniversal,
+  encolarMarcaUniversal,
+  obtenerUbicacionSinBloquear,
+  type MarcaPendienteUniversal,
+} from '@/lib/contingencia-fichaje';
 import { STORAGE_PERFIL_KEY } from './registro/page';
 import { useServerClock } from '@/hooks/useServerClock';
 
@@ -28,31 +43,36 @@ interface PerfilVinculado {
   nombre: string;
   email: string;
   sucursal: string;
+  sucursalId?: number | null;
+  organizationId?: string | null;
 }
 
-const STORAGE_COLA_OFFLINE_KEY = 'accesomovil_cola_qr_offline_v1';
+const STORAGE_COLA_LEGACY_KEY = 'accesomovil_cola_qr_offline_v1';
 const STORAGE_IDENTIDAD_EMPRESA_KEY = 'accesomovil_identidad_empresa_v1';
 
-interface MarcaOfflinePendiente {
-  id: string;
-  empleadoId: string;
-  qrRaw: string;
-  tipoFichaje: 'entrada' | 'salida';
-  horaCapturadaIso: string;
-}
-
-function leerColaOffline(): MarcaOfflinePendiente[] {
+function leerColaLegacy(): MarcaPendienteUniversal[] {
   try {
-    const raw = window.localStorage.getItem(STORAGE_COLA_OFFLINE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const raw = window.localStorage.getItem(STORAGE_COLA_LEGACY_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(arr)) return [];
+    return arr.map((item: any) => ({
+      id: String(item.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+      empleadoId: String(item.empleadoId || ''),
+      origen: 'qr_kiosco' as const,
+      qrRaw: String(item.qrRaw || ''),
+      tipoFichaje: item.tipoFichaje === 'salida' ? 'salida' : 'entrada',
+      horaCapturadaIso: String(item.horaCapturadaIso || new Date().toISOString()),
+      motivoContingencia: 'Cola legacy migrada',
+      coords: null,
+    }));
   } catch {
     return [];
   }
 }
 
-function guardarColaOffline(items: MarcaOfflinePendiente[]) {
+function limpiarColaLegacy() {
   try {
-    window.localStorage.setItem(STORAGE_COLA_OFFLINE_KEY, JSON.stringify(items));
+    window.localStorage.removeItem(STORAGE_COLA_LEGACY_KEY);
   } catch {
     // ignorar
   }
@@ -75,6 +95,21 @@ function guardarIdentidadCache(data: IdentidadPublicaEmpresa) {
   }
 }
 
+function deduplicarCola(items: MarcaPendienteUniversal[]): MarcaPendienteUniversal[] {
+  const vistos = new Set<string>();
+  const out: MarcaPendienteUniversal[] = [];
+  for (const item of items) {
+    if (!item?.id || !item?.empleadoId) continue;
+    const minutoKey = (item.horaCapturadaIso || '').slice(0, 16);
+    const huella = `${item.empleadoId}|${item.tipoFichaje}|${minutoKey}|${item.qrRaw || item.origen}`;
+    if (vistos.has(item.id) || vistos.has(huella)) continue;
+    vistos.add(item.id);
+    vistos.add(huella);
+    out.push(item);
+  }
+  return out;
+}
+
 function TerminalContenido() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -83,7 +118,6 @@ function TerminalContenido() {
   const [cargandoPerfil, setCargandoPerfil] = useState(true);
   const [escaneando, setEscaneando] = useState(false);
 
-  // Reloj sincronizado por red/NTP (no usa la hora de la BIOS del celular/PC)
   const {
     horaFormateada: horaActual,
     getTrustedNowIso,
@@ -91,10 +125,8 @@ function TerminalContenido() {
     fuente: fuenteReloj,
   } = useServerClock(45_000);
 
-  // Estado para volver a iniciar sesión si cerró sesión sin querer
   const [emailLogin, setEmailLogin] = useState('');
 
-  // Control de marcación (Entrada / Salida sugerida por el sistema)
   const [tipoSeleccionado, setTipoSeleccionado] = useState<'entrada' | 'salida'>('entrada');
   const [tipoSugerido, setTipoSugerido] = useState<'entrada' | 'salida'>('entrada');
   const [ultimaMarca, setUltimaMarca] = useState<{ tipo: string; hora: string; sucursal: string } | null>(null);
@@ -103,9 +135,16 @@ function TerminalContenido() {
   const [tipoEstado, setTipoEstado] = useState<'idle' | 'ok' | 'err'>('idle');
   const [ultimosMovimientos, setUltimosMovimientos] = useState<MovimientoColaboradorLectura[]>([]);
   const [mostrarMovimientos, setMostrarMovimientos] = useState(true);
-  const [pendientesOffline, setPendientesOffline] = useState<MarcaOfflinePendiente[]>([]);
+  const [pendientesOffline, setPendientesOffline] = useState<MarcaPendienteUniversal[]>([]);
   const [sincronizandoOffline, setSincronizandoOffline] = useState(false);
   const [isPending, startTransition] = useTransition();
+
+  // Contingencia condicional habilitada solo si el kiosco está offline >= 5 min
+  const [contingenciaInfo, setContingenciaInfo] = useState<{
+    habilitada: boolean;
+    motivo: 'ok' | 'kiosco_offline_umbral' | 'sin_luz_probable';
+    minutosSinReporte: number;
+  }>({ habilitada: false, motivo: 'ok', minutosSinReporte: 0 });
 
   const tipoSeleccionadoRef = useRef<'entrada' | 'salida'>('entrada');
   useEffect(() => {
@@ -143,42 +182,75 @@ function TerminalContenido() {
     setUltimosMovimientos(movs);
   }, []);
 
+  const verificarContingenciaKiosco = useCallback(
+    async (perfilActual: PerfilVinculado | null, brandActual: IdentidadPublicaEmpresa | null) => {
+      if (!perfilActual && !brandActual) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        const sucId = perfilActual?.sucursalId ?? brandActual?.sucursal_id ?? null;
+        const orgId = perfilActual?.organizationId ?? brandActual?.organization_id ?? null;
+        const res = await consultarContingenciaHabilitadaSucursal(sucId, orgId, 5);
+        setContingenciaInfo(res);
+      } catch {
+        // ignorar si falla consulta
+      }
+    },
+    []
+  );
+
   const sincronizarColaPendiente = useCallback(async () => {
-    const cola = leerColaOffline();
-    setPendientesOffline(cola);
-    if (cola.length === 0) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const unificada = deduplicarCola([...leerColaUniversal(), ...leerColaLegacy()]);
+    guardarColaUniversal(unificada);
+    limpiarColaLegacy();
+    setPendientesOffline(unificada);
+
+    if (unificada.length === 0) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setTipoEstado('err');
+      setEstado('Sin conexión a internet. Reconectá el móvil para sincronizar las marcas.');
+      return;
+    }
 
     setSincronizandoOffline(true);
-    const restantes: MarcaOfflinePendiente[] = [];
-    let sincronizadasCount = 0;
-
-    for (const item of cola) {
-      const res = await sincronizarMarcaOfflineQR({
+    try {
+      const payload: ItemContingenciaEntrada[] = unificada.map((item) => ({
+        id: item.id,
         empleadoId: item.empleadoId,
+        origen: item.origen,
         qrRaw: item.qrRaw,
         tipoFichaje: item.tipoFichaje,
         horaCapturadaIso: item.horaCapturadaIso,
-      });
-      if (res.success) {
-        sincronizadasCount += 1;
-      } else {
-        restantes.push(item);
-      }
-    }
+        motivoContingencia: item.motivoContingencia,
+        coords: item.coords ?? null,
+      }));
 
-    guardarColaOffline(restantes);
-    setPendientesOffline(restantes);
-    setSincronizandoOffline(false);
+      const resultados = await sincronizarMarcasContingencia(payload);
+      const exitososIds = new Set(resultados.filter((r) => r.success).map((r) => r.id));
+      const fallidos = resultados.filter((r) => !r.success);
 
-    if (sincronizadasCount > 0) {
-      setTipoEstado('ok');
-      setEstado(
-        `Se volcaron ${sincronizadasCount} marcación(es) tomadas sin internet a la base de datos.`
-      );
-      if (perfil?.empleadoId) {
-        cargarSugerencia(perfil.empleadoId);
+      const restantes = unificada.filter((item) => !exitososIds.has(item.id));
+      guardarColaUniversal(restantes);
+      setPendientesOffline(restantes);
+
+      if (exitososIds.size > 0) {
+        setTipoEstado('ok');
+        setEstado(
+          `Se volcaron ${exitososIds.size} marcación(es) pendiente(s) a la base de datos.`
+        );
+        if (perfil?.empleadoId) {
+          cargarSugerencia(perfil.empleadoId);
+        }
       }
+
+      if (fallidos.length > 0 && exitososIds.size === 0) {
+        setTipoEstado('err');
+        setEstado(fallidos[0].mensaje || 'No se pudieron sincronizar las marcas pendientes.');
+      }
+    } catch (err) {
+      setTipoEstado('err');
+      setEstado(err instanceof Error ? err.message : 'Error al sincronizar marcas pendientes.');
+    } finally {
+      setSincronizandoOffline(false);
     }
   }, [perfil?.empleadoId, cargarSugerencia]);
 
@@ -203,7 +275,10 @@ function TerminalContenido() {
           cargarSugerencia(parsed.empleadoId);
         }
       }
-      setPendientesOffline(leerColaOffline());
+      const unificada = deduplicarCola([...leerColaUniversal(), ...leerColaLegacy()]);
+      guardarColaUniversal(unificada);
+      limpiarColaLegacy();
+      setPendientesOffline(unificada);
     } catch {
       // ignorar
     } finally {
@@ -216,7 +291,8 @@ function TerminalContenido() {
       kioskKey: kioskParam,
       empleadoEmail: parsedPerfil?.email ?? null,
     });
-  }, [cargarSugerencia, resolverIdentidadEmpresa, searchParams]);
+    verificarContingenciaKiosco(parsedPerfil, cachedBrand);
+  }, [cargarSugerencia, resolverIdentidadEmpresa, verificarContingenciaKiosco, searchParams]);
 
   useEffect(() => {
     const clean = emailLogin.trim();
@@ -230,13 +306,20 @@ function TerminalContenido() {
   useEffect(() => {
     const onOnline = () => {
       sincronizarColaPendiente();
+      verificarContingenciaKiosco(perfil, identidadEmpresa);
     };
     window.addEventListener('online', onOnline);
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       sincronizarColaPendiente();
     }
-    return () => window.removeEventListener('online', onOnline);
-  }, [sincronizarColaPendiente]);
+    const timer = setInterval(() => {
+      verificarContingenciaKiosco(perfil, identidadEmpresa);
+    }, 60_000);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      clearInterval(timer);
+    };
+  }, [sincronizarColaPendiente, verificarContingenciaKiosco, perfil, identidadEmpresa]);
 
   const handleVolverAIniciarSesion = () => {
     if (!emailLogin.trim()) {
@@ -280,19 +363,28 @@ function TerminalContenido() {
     });
   };
 
-  const encolarMarcaOffline = useCallback(
-    (qrLeido: string, perfilActual: PerfilVinculado, tipoAEnviar: 'entrada' | 'salida') => {
-      // Usa la hora calibrada por NTP en caché en lugar de la hora del BIOS/teléfono
+  const encolarMarcaUniversalLocal = useCallback(
+    async (
+      origen: 'qr_kiosco' | 'contingencia_sin_kiosco',
+      qrLeido: string,
+      perfilActual: PerfilVinculado,
+      tipoAEnviar: 'entrada' | 'salida',
+      motivoContingencia?: string
+    ) => {
       const trustedIso = getTrustedNowIso();
-      const nuevaMarca: MarcaOfflinePendiente = {
+      const coords = await obtenerUbicacionSinBloquear(2500);
+      const nuevaMarca: MarcaPendienteUniversal = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         empleadoId: perfilActual.empleadoId,
+        origen,
         qrRaw: qrLeido,
         tipoFichaje: tipoAEnviar,
         horaCapturadaIso: trustedIso,
+        motivoContingencia,
+        coords,
       };
-      const actualizada = [...leerColaOffline(), nuevaMarca];
-      guardarColaOffline(actualizada);
+      const actualizada = deduplicarCola([...leerColaUniversal(), nuevaMarca]);
+      guardarColaUniversal(actualizada);
       setPendientesOffline(actualizada);
 
       const horaLocal = new Date(trustedIso).toLocaleTimeString('es-AR', {
@@ -302,7 +394,9 @@ function TerminalContenido() {
       });
       setTipoEstado('ok');
       setEstado(
-        `Sin conexión: ${tipoAEnviar === 'entrada' ? 'Entrada' : 'Salida'} guardada a las ${horaLocal} hs. Se enviará automáticamente al volver internet.`
+        origen === 'contingencia_sin_kiosco'
+          ? `${tipoAEnviar === 'entrada' ? 'Entrada' : 'Salida'} por contingencia guardada a las ${horaLocal} hs. Se sincronizará automáticamente.`
+          : `Marca guardada a las ${horaLocal} hs (contingencia QR). Se enviará automáticamente al sincronizar.`
       );
       setTipoSugerido(tipoAEnviar === 'entrada' ? 'salida' : 'entrada');
       setTipoSeleccionado(tipoAEnviar === 'entrada' ? 'salida' : 'entrada');
@@ -310,13 +404,31 @@ function TerminalContenido() {
     [getTrustedNowIso]
   );
 
+  const handleConfirmarContingenciaSinKiosco = useCallback(
+    async (motivo: string) => {
+      if (!perfil) return;
+      const tipoAEnviar = tipoSeleccionadoRef.current;
+      await encolarMarcaUniversalLocal('contingencia_sin_kiosco', '', perfil, tipoAEnviar, motivo);
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        sincronizarColaPendiente();
+      }
+    },
+    [perfil, encolarMarcaUniversalLocal, sincronizarColaPendiente]
+  );
+
   const procesarCodigoQR = useCallback(
     (qrLeido: string, perfilActual: PerfilVinculado) => {
       setEscaneando(false);
       const tipoAEnviar = tipoSeleccionadoRef.current;
+      const parsedQr = parsearQrLocal(qrLeido);
 
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        encolarMarcaOffline(qrLeido, perfilActual, tipoAEnviar);
+      // Si el QR es offline local (off_...) o no hay red, encolar sin error cruzado
+      if (parsedQr.modo === 'offline_local' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        encolarMarcaUniversalLocal('qr_kiosco', qrLeido, perfilActual, tipoAEnviar, 'QR offline de kiosco').then(() => {
+          if (typeof navigator !== 'undefined' && navigator.onLine) {
+            sincronizarColaPendiente();
+          }
+        });
         return;
       }
 
@@ -365,7 +477,7 @@ function TerminalContenido() {
             /fetch|network|failed to fetch|load failed|connection/i.test(msg);
 
           if (esFallaRed) {
-            encolarMarcaOffline(qrLeido, perfilActual, tipoAEnviar);
+            await encolarMarcaUniversalLocal('qr_kiosco', qrLeido, perfilActual, tipoAEnviar, 'Falla de red al confirmar QR');
           } else {
             setTipoEstado('err');
             setEstado(msg);
@@ -373,7 +485,7 @@ function TerminalContenido() {
         }
       });
     },
-    [cargarSugerencia, encolarMarcaOffline, resolverIdentidadEmpresa, router, searchParams]
+    [cargarSugerencia, encolarMarcaUniversalLocal, resolverIdentidadEmpresa, router, searchParams, sincronizarColaPendiente]
   );
 
   useEffect(() => {
@@ -397,7 +509,6 @@ function TerminalContenido() {
 
   return (
     <main className="flex min-h-screen flex-col justify-between bg-slate-50 px-5 py-6">
-      {/* Cabecera personalizada con la identidad propietaria de la empresa */}
       <header className="mx-auto w-full max-w-md space-y-2.5 border-b border-slate-200 pb-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -432,19 +543,6 @@ function TerminalContenido() {
 
           <AyudaColaboradorButton />
         </div>
-
-        {identidadEmpresa && (b?.cuit || b?.direccion || b?.telefono_soporte) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-100/80 px-3 py-1.5 text-[11px] text-slate-600">
-            <span className="truncate">
-              {[b.cuit ? `CUIT ${b.cuit}` : '', b.direccion].filter(Boolean).join(' · ')}
-            </span>
-            {b.telefono_soporte && (
-              <span className="shrink-0 font-medium text-slate-700">
-                RRHH: {b.telefono_soporte}
-              </span>
-            )}
-          </div>
-        )}
       </header>
 
       <section className="mx-auto my-auto w-full max-w-md py-4">
@@ -579,12 +677,6 @@ function TerminalContenido() {
                   </button>
                 </div>
 
-                {ultimaMarca && String(ultimaMarca.tipo).toLowerCase() === tipoSeleccionado && (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
-                    Atención: tu última marca fue <strong>{ultimaMarca.tipo}</strong> a las {ultimaMarca.hora} hs. Si repetís el mismo movimiento, debe pasar al menos 1 minuto.
-                  </p>
-                )}
-
                 {ultimaMarca && (
                   <p className="text-[11px] text-slate-500">
                     Última marca hoy: {ultimaMarca.tipo} a las {ultimaMarca.hora} hs ({ultimaMarca.sucursal})
@@ -661,6 +753,15 @@ function TerminalContenido() {
                   </button>
                 </div>
               )}
+
+              <ContingenciaSinKioscoBox
+                habilitadaPorSistema={contingenciaInfo.habilitada}
+                motivoSistema={contingenciaInfo.motivo}
+                minutosSinReporte={contingenciaInfo.minutosSinReporte}
+                tipoSeleccionado={tipoSeleccionado}
+                disabled={isPending || sincronizandoOffline}
+                onConfirmar={handleConfirmarContingenciaSinKiosco}
+              />
 
               {estado && (
                 <div

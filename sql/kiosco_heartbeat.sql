@@ -1,4 +1,4 @@
--- Tabla opcional para monitoreo en vivo / offline de tótems de Kiosco
+-- Tabla para monitoreo en vivo / offline / energía de tótems de Kiosco
 create table if not exists public.kiosk_heartbeats (
   kiosk_key text primary key,
   sucursal_id bigint,
@@ -6,6 +6,8 @@ create table if not exists public.kiosk_heartbeats (
   sucursal_nombre text,
   empresa_nombre text,
   is_online boolean not null default true,
+  power_source text not null default 'unknown', -- 'ac' | 'battery' | 'unknown'
+  on_battery boolean not null default false,
   clock_source text,
   pending_offline_qrs integer not null default 0,
   last_seen_at timestamptz not null default now(),

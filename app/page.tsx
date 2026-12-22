@@ -148,6 +148,8 @@ function TerminalContenido() {
   const [isPending, startTransition] = useTransition();
 
   // Contingencia condicional habilitada solo si el kiosco está offline >= 5 min
+  const [verificandoTotem, setVerificandoTotem] = useState(false);
+  const [ultimoChequeoTotem, setUltimoChequeoTotem] = useState('');
   const [contingenciaInfo, setContingenciaInfo] = useState<{
     habilitada: boolean;
     motivo: 'ok' | 'kiosco_offline_umbral' | 'sin_luz_probable';
@@ -711,18 +713,39 @@ function TerminalContenido() {
                         contingenciaInfo.habilitada ? 'bg-amber-500' : 'bg-emerald-500'
                       }`}
                     />
-                    <span>
-                      {contingenciaInfo.habilitada
-                        ? `Tótem sin conexión (${contingenciaInfo.minutosSinReporte} min). Automarcación temporal habilitada.`
-                        : 'Tótem en línea y disponible para marcar con QR.'}
+                    <span className="flex flex-col">
+                      <span>
+                        {contingenciaInfo.habilitada
+                          ? `Tótem sin conexión (${contingenciaInfo.minutosSinReporte} min). Automarcación temporal habilitada.`
+                          : 'Tótem en línea y disponible para marcar con QR.'}
+                      </span>
+                      {ultimoChequeoTotem && (
+                        <span className="text-[10px] opacity-75">{ultimoChequeoTotem}</span>
+                      )}
                     </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => verificarContingenciaKiosco(perfil, identidadEmpresa)}
-                    className="shrink-0 underline opacity-80 hover:opacity-100"
+                    disabled={verificandoTotem}
+                    onClick={async () => {
+                      setVerificandoTotem(true);
+                      try {
+                        await verificarContingenciaKiosco(perfil, identidadEmpresa);
+                        const hora = new Date(getTrustedNowIso()).toLocaleTimeString('es-AR', {
+                          timeZone: 'America/Argentina/Buenos_Aires',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                          hour12: false,
+                        });
+                        setUltimoChequeoTotem(`Último chequeo: ${hora} hs`);
+                      } finally {
+                        setVerificandoTotem(false);
+                      }
+                    }}
+                    className="shrink-0 font-semibold underline opacity-80 hover:opacity-100 disabled:opacity-50"
                   >
-                    Verificar
+                    {verificandoTotem ? 'Verificando...' : 'Verificar'}
                   </button>
                 </div>
               </div>

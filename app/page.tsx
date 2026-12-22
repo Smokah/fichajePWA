@@ -662,10 +662,10 @@ function TerminalContenido() {
                     type="button"
                     disabled={isPending}
                     onClick={() => setTipoSeleccionado('entrada')}
-                    className={`min-h-[54px] rounded-xl px-4 py-3 text-sm font-bold tracking-wide transition-all ${
+                    className={`min-h-[54px] rounded-xl border-2 px-4 py-3 text-sm font-bold tracking-wide transition-all ${
                       tipoSeleccionado === 'entrada'
-                        ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-300'
-                        : 'text-slate-500 hover:text-slate-800'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-900 shadow-md ring-2 ring-emerald-500/20'
+                        : 'border-emerald-300 bg-white text-emerald-700 hover:border-emerald-500 hover:bg-emerald-50/70'
                     }`}
                   >
                     Entrada
@@ -674,10 +674,10 @@ function TerminalContenido() {
                     type="button"
                     disabled={isPending}
                     onClick={() => setTipoSeleccionado('salida')}
-                    className={`min-h-[54px] rounded-xl px-4 py-3 text-sm font-bold tracking-wide transition-all ${
+                    className={`min-h-[54px] rounded-xl border-2 px-4 py-3 text-sm font-bold tracking-wide transition-all ${
                       tipoSeleccionado === 'salida'
-                        ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-300'
-                        : 'text-slate-500 hover:text-slate-800'
+                        ? 'border-rose-600 bg-rose-50 text-rose-900 shadow-md ring-2 ring-rose-500/20'
+                        : 'border-rose-300 bg-white text-rose-700 hover:border-rose-500 hover:bg-rose-50/70'
                     }`}
                   >
                     Salida

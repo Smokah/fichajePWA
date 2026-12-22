@@ -8,7 +8,7 @@ import {
   obtenerIdentidadKioscoPorClave,
   type IdentidadKiosco,
 } from '../actions/kiosco-brand';
-import { registrarHeartbeatKiosco } from '../actions/kiosco-heartbeat';
+import { registrarHeartbeatKiosco } from '../actions/kiosk-heartbeat-telemetry';
 import {
   registrarQrsOfflineEmitidos,
   obtenerTokensOfflineParaPurgar,
@@ -51,6 +51,20 @@ function guardarQrsOfflineEmitidosLocal(items: QrOfflineEmitidoLocal[]) {
   } catch {
     // ignorar
   }
+}
+
+function obtenerInstanceIdSesion(): string {
+  if (typeof window === 'undefined') return 'default';
+  const key = 'accesomovil_kiosk_instance_id';
+  let id = window.sessionStorage.getItem(key);
+  if (!id) {
+    id =
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `inst_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    window.sessionStorage.setItem(key, id);
+  }
+  return id;
 }
 
 function leerBrandCache(): IdentidadKiosco | null {
@@ -141,11 +155,24 @@ function KioscoContenido() {
       try {
         const colaLocal = leerQrsOfflineEmitidosLocal();
         const pendientes = Math.max(contarQrOfflineEmitidos(), colaLocal.length);
+
+        const urlHost = searchParams.get('host') || undefined;
+        const urlTsIp = searchParams.get('ts') || undefined;
+        const urlLanIp = searchParams.get('lan') || undefined;
+        const urlLoc = searchParams.get('loc') || undefined;
+
         await registrarHeartbeatKiosco({
           kioskKey: clean,
           isOnline: onlineFlag,
           clockSource: fuenteReloj,
           pendingOfflineQrs: pendientes,
+          instanceId: obtenerInstanceIdSesion(),
+          hostname:
+            urlHost ||
+            (typeof window !== 'undefined' ? window.location.hostname : undefined),
+          tailscaleIp: urlTsIp,
+          localIp: urlLanIp,
+          locationLabel: urlLoc,
         });
         if (onlineFlag) {
           await sincronizarYPurgarOfflineQrs(clean);
@@ -154,7 +181,7 @@ function KioscoContenido() {
         // ignorar si no hay red
       }
     },
-    [fuenteReloj, sincronizarYPurgarOfflineQrs]
+    [fuenteReloj, searchParams, sincronizarYPurgarOfflineQrs]
   );
 
   const cargarIdentidadKiosco = useCallback(async (clave: string) => {

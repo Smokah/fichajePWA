@@ -125,6 +125,14 @@ function TerminalContenido() {
     fuente: fuenteReloj,
   } = useServerClock(45_000);
 
+  const reloj24 = new Date(getTrustedNowIso()).toLocaleTimeString('es-AR', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+
   const [emailLogin, setEmailLogin] = useState('');
 
   const [tipoSeleccionado, setTipoSeleccionado] = useState<'entrada' | 'salida'>('entrada');
@@ -320,7 +328,7 @@ function TerminalContenido() {
     }
     const timer = setInterval(() => {
       verificarContingenciaKiosco(perfil, identidadEmpresa);
-    }, 60_000);
+    }, 20_000);
     return () => {
       window.removeEventListener('online', onOnline);
       clearInterval(timer);
@@ -563,7 +571,7 @@ function TerminalContenido() {
             </div>
             <div className="text-right">
               <p className="font-mono text-xl font-semibold tabular-nums text-slate-900">
-                {horaActual || '--:--:--'}
+                {reloj24 || horaActual || '--:--:--'}
               </p>
               <p className="flex items-center justify-end gap-1 text-[11px] text-slate-400">
                 <span
@@ -689,6 +697,34 @@ function TerminalContenido() {
                     Última marca hoy: {ultimaMarca.tipo} a las {ultimaMarca.hora} hs ({ultimaMarca.sucursal})
                   </p>
                 )}
+
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium ${
+                    contingenciaInfo.habilitada
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        contingenciaInfo.habilitada ? 'bg-amber-500' : 'bg-emerald-500'
+                      }`}
+                    />
+                    <span>
+                      {contingenciaInfo.habilitada
+                        ? `Tótem sin conexión (${contingenciaInfo.minutosSinReporte} min). Automarcación temporal habilitada.`
+                        : 'Tótem en línea y disponible para marcar con QR.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => verificarContingenciaKiosco(perfil, identidadEmpresa)}
+                    className="shrink-0 underline opacity-80 hover:opacity-100"
+                  >
+                    Verificar
+                  </button>
+                </div>
               </div>
 
               {pendientesOffline.length > 0 && (

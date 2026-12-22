@@ -9,6 +9,10 @@ import {
   type IdentidadKiosco,
 } from '../actions/kiosco-brand';
 import { registrarHeartbeatKiosco } from '../actions/kiosco-heartbeat';
+import {
+  registrarQrsOfflineEmitidos,
+  obtenerTokensOfflineParaPurgar,
+} from '../actions/kiosco-offline-qrs';
 import { interpolarMensajeLicencia } from '@/lib/tenant-config';
 import { useServerClock } from '@/hooks/useServerClock';
 import {
@@ -22,6 +26,32 @@ import {
   registrarQrOfflineEmitido,
   contarQrOfflineEmitidos,
 } from '@/lib/kiosk-offline';
+
+const STORAGE_OFFLINE_EMITIDOS_KEY = 'accesomovil_qrs_offline_emitidos_v1';
+
+interface QrOfflineEmitidoLocal {
+  token: string;
+  emitidoIso: string;
+}
+
+function leerQrsOfflineEmitidosLocal(): QrOfflineEmitidoLocal[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_OFFLINE_EMITIDOS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function guardarQrsOfflineEmitidosLocal(items: QrOfflineEmitidoLocal[]) {
+  try {
+    window.localStorage.setItem(STORAGE_OFFLINE_EMITIDOS_KEY, JSON.stringify(items));
+  } catch {
+    // ignorar
+  }
+}
 
 function leerBrandCache(): IdentidadKiosco | null {
   try {
@@ -68,22 +98,63 @@ function KioscoContenido() {
     fuente: fuenteReloj,
   } = useServerClock(45_000);
 
+  // Reloj en formato 24 horas (Argentina)
+  const reloj24 = new Date(getTrustedNowMs()).toLocaleTimeString('es-AR', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+
+  const sincronizarYPurgarOfflineQrs = useCallback(async (clave: string) => {
+    const clean = clave.trim();
+    if (!clean) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    try {
+      const colaLocal = leerQrsOfflineEmitidosLocal();
+      const sucId = identidadRef.current?.sucursal_id ?? null;
+
+      if (colaLocal.length > 0) {
+        await registrarQrsOfflineEmitidos(clean, sucId, colaLocal);
+      }
+
+      const { tokens } = await obtenerTokensOfflineParaPurgar(clean);
+      if (tokens.length > 0) {
+        const purgables = new Set(tokens);
+        const restantes = colaLocal.filter((item) => !purgables.has(item.token));
+        guardarQrsOfflineEmitidosLocal(restantes);
+        setOfflineEmitidosCount(restantes.length);
+      } else if (colaLocal.length > 0) {
+        setOfflineEmitidosCount(colaLocal.length);
+      }
+    } catch {
+      // ignorar si no hay red
+    }
+  }, []);
+
   const enviarHeartbeat = useCallback(
     async (clave: string, onlineFlag: boolean) => {
       const clean = clave.trim();
       if (!clean) return;
       try {
+        const colaLocal = leerQrsOfflineEmitidosLocal();
+        const pendientes = Math.max(contarQrOfflineEmitidos(), colaLocal.length);
         await registrarHeartbeatKiosco({
           kioskKey: clean,
           isOnline: onlineFlag,
           clockSource: fuenteReloj,
-          pendingOfflineQrs: contarQrOfflineEmitidos(),
+          pendingOfflineQrs: pendientes,
         });
+        if (onlineFlag) {
+          await sincronizarYPurgarOfflineQrs(clean);
+        }
       } catch {
         // ignorar si no hay red
       }
     },
-    [fuenteReloj]
+    [fuenteReloj, sincronizarYPurgarOfflineQrs]
   );
 
   const cargarIdentidadKiosco = useCallback(async (clave: string) => {
@@ -192,7 +263,14 @@ function KioscoContenido() {
         }
 
         registrarQrOfflineEmitido(elegido);
-        setOfflineEmitidosCount(contarQrOfflineEmitidos());
+        const colaActual = leerQrsOfflineEmitidosLocal();
+        const nuevaCola = [
+          ...colaActual.filter((item) => item.token !== elegido.token),
+          { token: elegido.token, emitidoIso: new Date(nowMs).toISOString() },
+        ];
+        guardarQrsOfflineEmitidosLocal(nuevaCola);
+        setOfflineEmitidosCount(Math.max(contarQrOfflineEmitidos(), nuevaCola.length));
+
         setSucursalNombre(cached?.sucursal_nombre || 'Sucursal');
         setQrId(elegido.token);
         setQrEsOffline(true);
@@ -237,7 +315,8 @@ function KioscoContenido() {
       setIdentidad(cachedBrand);
       setSucursalNombre(cachedBrand.sucursal_nombre);
     }
-    setOfflineEmitidosCount(contarQrOfflineEmitidos());
+    const colaInicial = leerQrsOfflineEmitidosLocal();
+    setOfflineEmitidosCount(Math.max(contarQrOfflineEmitidos(), colaInicial.length));
 
     const onlineInicial = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setRedOnline(onlineInicial);
@@ -308,6 +387,17 @@ function KioscoContenido() {
     return () => clearInterval(interval);
   }, [qrId, qrDataUrl, limpiarQrActivo]);
 
+  // Limpiar automáticamente el aviso de quien marcó a los 40 segundos
+  useEffect(() => {
+    if (!ultimoFichajeAviso) return;
+
+    const timer = setTimeout(() => {
+      setUltimoFichajeAviso('');
+    }, 40_000);
+
+    return () => clearTimeout(timer);
+  }, [ultimoFichajeAviso]);
+
   // Polling de consumo solo para QRs online
   useEffect(() => {
     if (!qrId || !qrDataUrl || qrEsOffline || !redOnline) return;
@@ -321,6 +411,7 @@ function KioscoContenido() {
             timeZone: 'America/Argentina/Buenos_Aires',
             hour: '2-digit',
             minute: '2-digit',
+            hour12: false,
           });
           setUltimoFichajeAviso(
             `QR utilizado por ${nombre} (${hora} hs). Generá un nuevo código para el próximo turno.`
@@ -395,7 +486,7 @@ function KioscoContenido() {
           <div className="flex items-center gap-4">
             <div className="text-right">
               <p className="font-mono text-xl font-semibold tabular-nums text-white">
-                {reloj || '--:--:--'}
+                {reloj24 || reloj || '--:--:--'}
               </p>
               <p className="flex items-center justify-end gap-1.5 text-[11px] text-slate-400">
                 <span
@@ -525,9 +616,9 @@ function KioscoContenido() {
               type="button"
               onClick={() => generarNuevoQR(keyActiva)}
               disabled={generando}
-              className="w-full rounded-2xl bg-white px-6 py-4 text-base font-bold text-slate-950 shadow-lg transition hover:bg-slate-200 active:scale-[0.99] disabled:opacity-50"
+              className="flex min-h-[112px] w-full flex-col items-center justify-center rounded-2xl bg-white px-6 py-8 text-center text-lg font-bold text-slate-950 shadow-lg transition hover:bg-slate-200 active:scale-[0.99] disabled:opacity-50"
             >
-              {generando ? 'Generando QR...' : 'Generar Código QR'}
+              {generando ? 'Generando código QR...' : 'Presione aquí para generar QR'}
             </button>
 
             {keyActiva && (

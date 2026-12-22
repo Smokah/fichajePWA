@@ -397,6 +397,7 @@ function TerminalContenido() {
         timeZone: 'America/Argentina/Buenos_Aires',
         hour: '2-digit',
         minute: '2-digit',
+        hour12: false,
       });
       setTipoEstado('ok');
       setEstado(
@@ -726,7 +727,7 @@ function TerminalContenido() {
                         : `Marcar ${tipoSeleccionado === 'entrada' ? 'Entrada' : 'Salida'} con QR`}
                     </span>
                     <span className="block text-xs text-white/75 mt-0.5">
-                      Apuntá a la pantalla de la sucursal
+                      Presione y apunte al QR
                     </span>
                   </div>
                   <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 font-mono text-xs font-bold">

@@ -13,6 +13,7 @@ import { SucursalesEmpleadosTab } from '@/components/panel/SucursalesEmpleadosTa
 import { UsuariosAdminTab } from '@/components/panel/UsuariosAdminTab';
 import { ConfiguracionEmpresaTab } from '@/components/panel/ConfiguracionEmpresaTab';
 import { MonitorKioscosPanel } from '@/components/MonitorKioscosPanel';
+import { QrsOfflinePanel } from '@/components/panel/QrsOfflinePanel';
 import { AyudaYDemoButtons } from '@/components/AyudaYDemo';
 import { GuardiaLicencia, type OrganizacionLicencia } from '@/components/GuardiaLicencia';
 import { BrandHeader } from '@/components/BrandHeader';
@@ -392,11 +393,19 @@ export default function PanelAdministrativo() {
           )}
 
           {tab !== 'empresa' && (
-            <MonitorKioscosPanel
-              kioscos={kioscosVisibles}
-              cargando={cargandoKioscos}
-              onActualizar={() => refrescarKioscos()}
-            />
+            <>
+              <MonitorKioscosPanel
+                kioscos={kioscosVisibles}
+                cargando={cargandoKioscos}
+                onActualizar={() => refrescarKioscos()}
+              />
+              <QrsOfflinePanel
+                sucursalId={
+                  sucursalFiltro === 'TODAS' ? null : Number(sucursalFiltro)
+                }
+                operadorNombre={session.nombre}
+              />
+            </>
           )}
 
           {tab === 'reportes' && (

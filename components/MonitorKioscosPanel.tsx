@@ -22,7 +22,10 @@ export function MonitorKioscosPanel({
   cargando: boolean;
   onActualizar: () => void;
 }) {
-  const totalInstanciasActivas = kioscos.reduce((acc, k) => acc + (k.active_instances || 0), 0);
+  const totalInstanciasActivas = kioscos.reduce(
+    (acc, k) => acc + (k.active_instances ?? (k.is_online ? 1 : 0)),
+    0
+  );
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 print:hidden">
@@ -79,7 +82,7 @@ export function MonitorKioscosPanel({
                 <div>
                   <span className="block text-[10px] uppercase text-slate-400">Instancias activas</span>
                   <span className="font-mono font-semibold text-slate-900">
-                    {k.active_instances}
+                    {k.active_instances ?? (k.is_online ? 1 : 0)}
                   </span>
                 </div>
                 <div>
@@ -107,7 +110,7 @@ export function MonitorKioscosPanel({
                   Host: <strong className="font-mono">{k.hostname || 'sin dato'}</strong>
                   {k.location_label ? ` · ${k.location_label}` : ''}
                 </span>
-                {k.pending_offline_qrs > 0 && (
+                {(k.pending_offline_qrs ?? 0) > 0 && (
                   <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
                     {k.pending_offline_qrs} QR offline
                   </span>

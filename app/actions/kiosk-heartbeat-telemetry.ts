@@ -37,6 +37,34 @@ export interface KioscoTelemetria {
   clock_source: string | null;
 }
 
+async function resolverIdentidadDesdeKioskKey(kioskKey: string) {
+  const supabase = getSupabaseAdmin();
+  try {
+    const { data: suc } = await supabase
+      .from('sucursales')
+      .select('id, nombre, organization_id, organizaciones(nombre)')
+      .eq('kiosk_key', kioskKey)
+      .maybeSingle();
+
+    if (suc) {
+      return {
+        sucursal_id: suc.id ?? null,
+        sucursal_nombre: suc.nombre ?? null,
+        organization_id: suc.organization_id ?? null,
+        empresa_nombre: (suc.organizaciones as any)?.nombre ?? null,
+      };
+    }
+  } catch {
+    // Fallback silencioso si el esquema no usa sucursales.kiosk_key
+  }
+  return {
+    sucursal_id: null,
+    sucursal_nombre: null,
+    organization_id: null,
+    empresa_nombre: null,
+  };
+}
+
 export async function registrarHeartbeatKiosco(payload: HeartbeatPayload) {
   const cleanKey = String(payload.kioskKey ?? '').trim();
   if (!cleanKey) return { ok: false };
@@ -51,41 +79,38 @@ export async function registrarHeartbeatKiosco(payload: HeartbeatPayload) {
   const supabase = getSupabaseAdmin();
   const nowIso = new Date().toISOString();
   const instanceId = String(payload.instanceId ?? '').trim() || 'default';
+  const identidad = await resolverIdentidadDesdeKioskKey(cleanKey);
 
-  const { error } = await supabase.from('kiosk_heartbeats').upsert(
-    {
-      kiosk_key: cleanKey,
-      instance_id: instanceId,
-      is_online: Boolean(payload.isOnline),
-      clock_source: payload.clockSource ?? null,
-      pending_offline_qrs: Math.max(0, Number(payload.pendingOfflineQrs ?? 0)),
-      hostname: payload.hostname ?? null,
-      tailscale_ip: payload.tailscaleIp ?? null,
-      local_ip: payload.localIp ?? null,
-      public_ip: detectedPublicIp,
-      os_info: payload.osInfo ?? null,
-      user_agent: payload.userAgent ?? hdrs.get('user-agent') ?? null,
-      location_label: payload.locationLabel ?? null,
-      last_seen_at: nowIso,
-    },
-    { onConflict: 'kiosk_key,instance_id' }
-  );
+  const rowPayload = {
+    kiosk_key: cleanKey,
+    instance_id: instanceId,
+    organization_id: identidad.organization_id,
+    sucursal_id: identidad.sucursal_id,
+    sucursal_nombre: identidad.sucursal_nombre,
+    empresa_nombre: identidad.empresa_nombre,
+    is_online: Boolean(payload.isOnline),
+    clock_source: payload.clockSource ?? null,
+    pending_offline_qrs: Math.max(0, Number(payload.pendingOfflineQrs ?? 0)),
+    hostname: payload.hostname ?? null,
+    tailscale_ip: payload.tailscaleIp ?? null,
+    local_ip: payload.localIp ?? null,
+    public_ip: detectedPublicIp,
+    os_info: payload.osInfo ?? null,
+    user_agent: payload.userAgent ?? hdrs.get('user-agent') ?? null,
+    location_label: payload.locationLabel ?? null,
+    last_seen_at: nowIso,
+  };
+
+  const { error } = await supabase
+    .from('kiosk_heartbeats')
+    .upsert(rowPayload, { onConflict: 'kiosk_key,instance_id' });
 
   if (error) {
-    // Fallback si la tabla aún no tiene unique (kiosk_key, instance_id)
+    // Fallback si aún no se corrió la migración del índice compuesto
     await supabase.from('kiosk_heartbeats').upsert(
       {
-        kiosk_key: cleanKey,
-        is_online: Boolean(payload.isOnline),
-        clock_source: payload.clockSource ?? null,
-        pending_offline_qrs: Math.max(0, Number(payload.pendingOfflineQrs ?? 0)),
-        hostname: payload.hostname ?? null,
-        tailscale_ip: payload.tailscaleIp ?? null,
-        local_ip: payload.localIp ?? null,
-        public_ip: detectedPublicIp,
-        os_info: payload.osInfo ?? null,
-        location_label: payload.locationLabel ?? null,
-        last_seen_at: nowIso,
+        ...rowPayload,
+        instance_id: undefined,
       },
       { onConflict: 'kiosk_key' }
     );
@@ -94,13 +119,15 @@ export async function registrarHeartbeatKiosco(payload: HeartbeatPayload) {
   return { ok: true, publicIp: detectedPublicIp };
 }
 
-export async function obtenerKioscosTelemetria(organizationId?: string | null): Promise<KioscoTelemetria[]> {
+export async function obtenerKioscosTelemetria(
+  organizationId?: string | null
+): Promise<KioscoTelemetria[]> {
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from('kiosk_heartbeats')
     .select('*')
     .order('last_seen_at', { ascending: false })
-    .limit(200);
+    .limit(250);
 
   if (error || !data) return [];
 
@@ -111,7 +138,12 @@ export async function obtenerKioscosTelemetria(organizationId?: string | null): 
   for (const row of data as any[]) {
     const key = String(row.kiosk_key || '');
     if (!key) continue;
-    if (organizationId && row.organization_id && String(row.organization_id) !== String(organizationId)) {
+
+    if (
+      organizationId &&
+      row.organization_id &&
+      String(row.organization_id) !== String(organizationId)
+    ) {
       continue;
     }
 
@@ -145,6 +177,9 @@ export async function obtenerKioscosTelemetria(organizationId?: string | null): 
       if (!prev.tailscale_ip && row.tailscale_ip) prev.tailscale_ip = row.tailscale_ip;
       if (!prev.local_ip && row.local_ip) prev.local_ip = row.local_ip;
       if (!prev.public_ip && row.public_ip) prev.public_ip = row.public_ip;
+      if (!prev.hostname && row.hostname) prev.hostname = row.hostname;
+      if (!prev.sucursal_nombre && row.sucursal_nombre) prev.sucursal_nombre = row.sucursal_nombre;
+      if (!prev.empresa_nombre && row.empresa_nombre) prev.empresa_nombre = row.empresa_nombre;
     }
   }
 

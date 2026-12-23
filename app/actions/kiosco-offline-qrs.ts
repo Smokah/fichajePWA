@@ -1,16 +1,11 @@
 "use server";
 
-import { createClient } from '@supabase/supabase-js';
-
-function getSupabaseAdmin() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(url, key, { auth: { persistSession: false } });
-}
+import { getSupabaseAdmin } from '@/lib/supabase';
 
 export interface QrOfflineEmitido {
   id: string;
   kiosk_key: string;
+  organization_id: string | null;
   sucursal_id: number | null;
   qr_token: string;
   emitido_at: string;
@@ -21,19 +16,30 @@ export interface QrOfflineEmitido {
 }
 
 /**
- * Registra un QR offline emitido por el kiosco (o lo actualiza si ya existe)
- * para que pueda ser revisado desde el Panel Administrativo.
+ * Registra QR offline emitidos por el kiosco para revisión en el Panel Administrativo.
  */
 export async function registrarQrsOfflineEmitidos(
   kioskKey: string,
   sucursalId: number | null,
-  qrs: { token: string; emitidoIso: string }[]
+  qrs: { token: string; emitidoIso: string }[],
+  organizationId?: string | null
 ) {
   if (!kioskKey || qrs.length === 0) return { success: true, count: 0 };
   const supabase = getSupabaseAdmin();
 
+  let orgIdFinal = organizationId ?? null;
+  if (!orgIdFinal && sucursalId) {
+    const { data: suc } = await supabase
+      .from('sucursales')
+      .select('organization_id')
+      .eq('id', sucursalId)
+      .maybeSingle();
+    orgIdFinal = suc?.organization_id ?? null;
+  }
+
   const rows = qrs.map((q) => ({
     kiosk_key: kioskKey,
+    organization_id: orgIdFinal,
     sucursal_id: sucursalId,
     qr_token: q.token,
     emitido_at: q.emitidoIso,
@@ -52,9 +58,12 @@ export async function registrarQrsOfflineEmitidos(
 }
 
 /**
- * Lista los QR offline emitidos para revisar desde el Panel Administrativo.
+ * Lista los QR offline emitidos filtrando por sucursal y organización.
  */
-export async function obtenerQrsOfflinePanel(sucursalId?: number | null) {
+export async function obtenerQrsOfflinePanel(
+  sucursalId?: number | null,
+  organizationId?: string | null
+) {
   const supabase = getSupabaseAdmin();
   let query = supabase
     .from('kiosk_offline_qrs')
@@ -64,6 +73,9 @@ export async function obtenerQrsOfflinePanel(sucursalId?: number | null) {
 
   if (sucursalId) {
     query = query.eq('sucursal_id', sucursalId);
+  }
+  if (organizationId) {
+    query = query.eq('organization_id', organizationId);
   }
 
   const { data, error } = await query;
@@ -79,12 +91,13 @@ export async function obtenerQrsOfflinePanel(sucursalId?: number | null) {
 export async function marcarQrOfflineActualizadoYEliminar(
   kioskKey: string,
   qrTokens: string[],
-  operador: string
+  operador: string,
+  organizationId?: string | null
 ) {
   if (!kioskKey || qrTokens.length === 0) return { success: true };
   const supabase = getSupabaseAdmin();
 
-  const { error } = await supabase
+  let updateQuery = supabase
     .from('kiosk_offline_qrs')
     .update({
       revisado: true,
@@ -95,11 +108,15 @@ export async function marcarQrOfflineActualizadoYEliminar(
     .eq('kiosk_key', kioskKey)
     .in('qr_token', qrTokens);
 
+  if (organizationId) {
+    updateQuery = updateQuery.eq('organization_id', organizationId);
+  }
+
+  const { error } = await updateQuery;
   if (error) {
     return { success: false, error: error.message };
   }
 
-  // También reinicia el contador visual pending_offline_qrs en kiosk_heartbeats si ya no quedan pendientes
   const { count } = await supabase
     .from('kiosk_offline_qrs')
     .select('*', { count: 'exact', head: true })

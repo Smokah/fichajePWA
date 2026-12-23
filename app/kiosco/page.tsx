@@ -131,7 +131,7 @@ function KioscoContenido() {
       const sucId = identidadRef.current?.sucursal_id ?? null;
 
       if (colaLocal.length > 0) {
-        await registrarQrsOfflineEmitidos(clean, sucId, colaLocal);
+        await registrarQrsOfflineEmitidos(clean, sucId, colaLocal, identidadRef.current?.organization_id ?? null);
       }
 
       const { tokens } = await obtenerTokensOfflineParaPurgar(clean);

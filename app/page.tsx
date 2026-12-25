@@ -265,7 +265,7 @@ function TerminalContenido() {
       }
     } catch (err) {
       setTipoEstado('err');
-      setEstado(err instanceof Error ? err.message : 'Error al sincronizar marcas pendientes.');
+      const _err = normalizarErrorApp(err, 'sincronizar_offline'); setEstado(`${_err.titulo}: ${_err.mensaje}`);
     } finally {
       setSincronizandoOffline(false);
     }
@@ -319,6 +319,26 @@ function TerminalContenido() {
     }, 450);
     return () => clearTimeout(t);
   }, [emailLogin, resolverIdentidadEmpresa]);
+
+
+  useEffect(() => {
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const info = normalizarErrorApp(event.reason, 'promesa_colaborador');
+      console.error('[colaborador:unhandledrejection]', info.codigo, info.mensaje, event.reason);
+      setTipoEstado('err');
+      setEstado(`${info.titulo}: ${info.mensaje}`);
+    };
+    const onWindowError = (event: ErrorEvent) => {
+      const info = normalizarErrorApp(event.error ?? event.message, 'render_colaborador');
+      console.error('[colaborador:windowerror]', info.codigo, info.mensaje, event.error);
+    };
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    window.addEventListener('error', onWindowError);
+    return () => {
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+      window.removeEventListener('error', onWindowError);
+    };
+  }, []);
 
   useEffect(() => {
     const onOnline = () => {
@@ -375,7 +395,7 @@ function TerminalContenido() {
         }
       } catch (error) {
         setTipoEstado('err');
-        setEstado(error instanceof Error ? error.message : 'No se pudo iniciar sesión.');
+        const _err = normalizarErrorApp(error, 'login_colaborador'); setEstado(`${_err.titulo}: ${_err.mensaje}`);
       }
     });
   };
@@ -489,7 +509,7 @@ function TerminalContenido() {
             setEstado(res.error);
           }
         } catch (error) {
-          const msg = error instanceof Error ? error.message : 'Operación cancelada.';
+          const _err = normalizarErrorApp(error, 'fichaje_webauthn'); const msg = `${_err.titulo}: ${_err.mensaje}`;
           const esFallaRed =
             (typeof navigator !== 'undefined' && !navigator.onLine) ||
             /fetch|network|failed to fetch|load failed|connection/i.test(msg);

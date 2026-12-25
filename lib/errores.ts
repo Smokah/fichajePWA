@@ -18,12 +18,28 @@ export function normalizarErrorApp(err: unknown, contexto?: string): ErrorEstruc
   const texto = raw.trim();
   const lower = texto.toLowerCase();
 
-  if (lower.includes("441") || lower.includes("minified react error")) {
+  if (
+    lower.includes("441") ||
+    lower.includes("418") ||
+    lower.includes("423") ||
+    lower.includes("425") ||
+    lower.includes("minified react error")
+  ) {
     return {
-      codigo: "REACT_RENDER_441",
-      titulo: "Fallo de renderizado / hidratación",
+      codigo: "REACT_RENDER_MINIFIED",
+      titulo: "Fallo de renderizado o estado en cliente",
       mensaje:
-        "Se intentó actualizar o montar un componente con un estado incompatible o fuera de ciclo. No se completó la acción.",
+        "React detectó un cambio de estado o hidratación incompatible (por ejemplo, un dato de sesión o respuesta inesperada al renderizar). Revisá la consola para el detalle técnico.",
+      tecnico: texto || undefined,
+    };
+  }
+
+  if (lower.includes("server components render") || lower.includes("omitted in production")) {
+    return {
+      codigo: "SERVER_ACTION_SANITIZED",
+      titulo: "Error interno del servidor",
+      mensaje:
+        "El servidor rechazó la operación sin exponer el detalle en producción. Revisá los logs de la Server Action (multi-empresa, RLS o datos faltantes).",
       tecnico: texto || undefined,
     };
   }

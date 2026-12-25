@@ -106,14 +106,8 @@ export async function registrarHeartbeatKiosco(payload: HeartbeatPayload) {
     .upsert(rowPayload, { onConflict: 'kiosk_key,instance_id' });
 
   if (error) {
-    // Fallback si aún no se corrió la migración del índice compuesto
-    await supabase.from('kiosk_heartbeats').upsert(
-      {
-        ...rowPayload,
-        instance_id: undefined,
-      },
-      { onConflict: 'kiosk_key' }
-    );
+    console.error('[kiosk-heartbeat] upsert error:', error.code, error.message, error.details);
+    return { ok: false, error: error.message, publicIp: detectedPublicIp };
   }
 
   return { ok: true, publicIp: detectedPublicIp };

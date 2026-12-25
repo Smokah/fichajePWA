@@ -51,3 +51,6 @@ create index if not exists idx_kiosk_offline_qrs_kiosk
 
 create index if not exists idx_kiosk_offline_qrs_org
   on public.kiosk_offline_qrs (organization_id, eliminado_en_kiosco);
+
+-- Nota: si tu tabla organizaciones no tiene color_primario, omití el ALTER de abajo.
+-- alter table public.organizaciones alter column color_primario set default '#0f766e';

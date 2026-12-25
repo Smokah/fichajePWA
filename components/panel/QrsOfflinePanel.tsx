@@ -71,7 +71,7 @@ export function QrsOfflinePanel({
   const pendientes = items.filter((i) => !i.eliminado_en_kiosco);
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 print:hidden">
+    <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 shadow-sm print:hidden">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">

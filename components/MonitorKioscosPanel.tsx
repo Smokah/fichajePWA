@@ -28,7 +28,7 @@ export function MonitorKioscosPanel({
   );
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 print:hidden">
+    <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 shadow-sm print:hidden">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">
@@ -42,7 +42,7 @@ export function MonitorKioscosPanel({
           type="button"
           onClick={onActualizar}
           disabled={cargando}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          className="rounded-lg border border-teal-300 bg-teal-50/50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
         >
           {cargando ? 'Actualizando...' : 'Actualizar'}
         </button>

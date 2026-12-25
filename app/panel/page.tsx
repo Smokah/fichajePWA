@@ -59,7 +59,7 @@ export default function PanelAdministrativo() {
 
   // Paleta por defecto acorde a www.totesh.com (teal confiable + slate limpio), respetando branding por empresa
   const colorPrimario = organizacion?.branding?.color_primario || '#0f766e';
-  const colorSecundario = organizacion?.branding?.color_secundario || '#0f172a';
+  const colorSecundario = (organizacion?.branding as any)?.color_secundario || '#0f172a';
 
   const cerrarSesion = () => {
     setSession(null);

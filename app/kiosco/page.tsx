@@ -41,7 +41,7 @@ function leerQrsOfflineEmitidosLocal(): QrOfflineEmitidoLocal[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
-  } catch {
+  } catch (err) {
     return [];
   }
 }
@@ -49,7 +49,7 @@ function leerQrsOfflineEmitidosLocal(): QrOfflineEmitidoLocal[] {
 function guardarQrsOfflineEmitidosLocal(items: QrOfflineEmitidoLocal[]) {
   try {
     window.localStorage.setItem(STORAGE_OFFLINE_EMITIDOS_KEY, JSON.stringify(items));
-  } catch {
+  } catch (err) {
     // ignorar
   }
 }
@@ -72,7 +72,7 @@ function leerBrandCache(): IdentidadKiosco | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_KIOSK_BRAND_KEY);
     return raw ? JSON.parse(raw) : null;
-  } catch {
+  } catch (err) {
     return null;
   }
 }
@@ -80,7 +80,7 @@ function leerBrandCache(): IdentidadKiosco | null {
 function guardarBrandCache(data: IdentidadKiosco) {
   try {
     window.localStorage.setItem(STORAGE_KIOSK_BRAND_KEY, JSON.stringify(data));
-  } catch {
+  } catch (err) {
     // ignorar
   }
 }
@@ -144,7 +144,7 @@ function KioscoContenido() {
       } else if (colaLocal.length > 0) {
         setOfflineEmitidosCount(colaLocal.length);
       }
-    } catch {
+    } catch (err) {
       // ignorar si no hay red
     }
   }, []);
@@ -178,7 +178,7 @@ function KioscoContenido() {
         if (onlineFlag) {
           await sincronizarYPurgarOfflineQrs(clean);
         }
-      } catch {
+      } catch (err) {
         // ignorar si no hay red
       }
     },
@@ -195,7 +195,7 @@ function KioscoContenido() {
         setSucursalNombre(info.sucursal_nombre);
         guardarBrandCache(info);
       }
-    } catch {
+    } catch (err) {
       // mantener caché si no hay red
     }
   }, []);
@@ -221,7 +221,7 @@ function KioscoContenido() {
             createdAtMs: nowMs,
             source: 'server-pool',
           });
-        } catch {
+        } catch (err) {
           break;
         }
       }
@@ -268,7 +268,7 @@ function KioscoContenido() {
           reponerPoolOffline(clean, identidadRef.current);
           return;
         }
-      } catch {
+      } catch (err) {
         // Si falló la red durante el intento, caer transparentemente a contingencia offline
       }
 
@@ -313,8 +313,8 @@ function KioscoContenido() {
         });
         setQrDataUrl(url);
         setRedOnline(false);
-      } catch {
-        const _err = normalizarErrorApp(e, 'kiosco_totem'); setError(`${_err.titulo}: ${_err.mensaje}`);
+      } catch (err) {
+        const _err = normalizarErrorApp(err, 'kiosco_totem'); setError(`${_err.titulo}: ${_err.mensaje}`);
       } finally {
         setGenerando(false);
       }
@@ -446,7 +446,7 @@ function KioscoContenido() {
           );
           limpiarQrActivo();
         }
-      } catch {
+      } catch (err) {
         // ignorar error transitorio de red
       }
     }, 2000);

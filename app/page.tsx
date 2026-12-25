@@ -66,7 +66,7 @@ function leerColaLegacy(): MarcaPendienteUniversal[] {
       motivoContingencia: 'Cola legacy migrada',
       coords: null,
     }));
-  } catch {
+  } catch (err) {
     return [];
   }
 }
@@ -74,7 +74,7 @@ function leerColaLegacy(): MarcaPendienteUniversal[] {
 function limpiarColaLegacy() {
   try {
     window.localStorage.removeItem(STORAGE_COLA_LEGACY_KEY);
-  } catch {
+  } catch (err) {
     // ignorar
   }
 }
@@ -83,7 +83,7 @@ function leerIdentidadCache(): IdentidadPublicaEmpresa | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_IDENTIDAD_EMPRESA_KEY);
     return raw ? JSON.parse(raw) : null;
-  } catch {
+  } catch (err) {
     return null;
   }
 }
@@ -91,7 +91,7 @@ function leerIdentidadCache(): IdentidadPublicaEmpresa | null {
 function guardarIdentidadCache(data: IdentidadPublicaEmpresa) {
   try {
     window.localStorage.setItem(STORAGE_IDENTIDAD_EMPRESA_KEY, JSON.stringify(data));
-  } catch {
+  } catch (err) {
     // ignorar
   }
 }
@@ -175,7 +175,7 @@ function TerminalContenido() {
           setIdentidadEmpresa(data);
           guardarIdentidadCache(data);
         }
-      } catch {
+      } catch (err) {
         // mantener caché si no hay red
       }
     },
@@ -208,7 +208,7 @@ function TerminalContenido() {
         const orgId = perfilActual?.organizationId ?? brandExt?.organization_id ?? null;
         const res = await consultarContingenciaHabilitadaSucursal(sucId, orgId, 5);
         setContingenciaInfo(res);
-      } catch {
+      } catch (err) {
         // ignorar si falla consulta
       }
     },
@@ -296,7 +296,7 @@ function TerminalContenido() {
       guardarColaUniversal(unificada);
       limpiarColaLegacy();
       setPendientesOffline(unificada);
-    } catch {
+    } catch (err) {
       // ignorar
     } finally {
       setCargandoPerfil(false);

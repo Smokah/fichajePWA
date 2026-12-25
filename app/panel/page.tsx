@@ -17,6 +17,7 @@ import { QrsOfflinePanel } from '@/components/panel/QrsOfflinePanel';
 import { AyudaYDemoButtons } from '@/components/AyudaYDemo';
 import { GuardiaLicencia, type OrganizacionLicencia } from '@/components/GuardiaLicencia';
 import { BrandHeader } from '@/components/BrandHeader';
+import { normalizarErrorApp } from '@/lib/errores';
 
 type TabKey = 'reportes' | 'registros' | 'sucursales' | 'terminales' | 'admins' | 'empresa';
 
@@ -130,7 +131,8 @@ export default function PanelAdministrativo() {
           res.organizacion?.id ?? res.session?.organization_id ?? null
         );
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Credenciales inválidas');
+        const infoErr = normalizarErrorApp(e, 'login_panel');
+        setError(`${infoErr.titulo}: ${infoErr.mensaje}`);
       }
     });
   };

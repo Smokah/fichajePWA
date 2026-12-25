@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { startAuthentication } from '@simplewebauthn/browser';
 import {
+import { normalizarErrorApp } from '@/lib/errores';
   iniciarFichajeConQR,
   confirmarFichajeConQR,
   obtenerSugerenciaTurno,

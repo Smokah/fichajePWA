@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import QRCode from 'qrcode';
 import { emitirQrDinamicoKiosco, verificarEstadoQrKiosco } from '../actions/kiosco';
 import {
+import { normalizarErrorApp } from '@/lib/errores';
   obtenerIdentidadKioscoPorClave,
   type IdentidadKiosco,
 } from '../actions/kiosco-brand';
@@ -313,7 +314,7 @@ function KioscoContenido() {
         setQrDataUrl(url);
         setRedOnline(false);
       } catch {
-        setError('No se pudo generar el código QR.');
+        const _err = normalizarErrorApp(e, 'kiosco_totem'); setError(`${_err.titulo}: ${_err.mensaje}`);
       } finally {
         setGenerando(false);
       }

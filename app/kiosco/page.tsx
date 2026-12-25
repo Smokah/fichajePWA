@@ -1,11 +1,11 @@
 "use client";
+import { normalizarErrorApp } from '@/lib/errores';
 
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import QRCode from 'qrcode';
 import { emitirQrDinamicoKiosco, verificarEstadoQrKiosco } from '../actions/kiosco';
 import {
-import { normalizarErrorApp } from '@/lib/errores';
   obtenerIdentidadKioscoPorClave,
   type IdentidadKiosco,
 } from '../actions/kiosco-brand';

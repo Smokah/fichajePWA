@@ -6,7 +6,6 @@ import {
   listarOrganizacionesMaestro,
   crearOrganizacionMaestro,
   cambiarEstadoLicenciaMaestro,
-  renovarCicloPlanMaestro,
   actualizarPlanYCuposMaestro,
   actualizarConfiguracionEmpresaMaestro,
   type OrganizacionMaestro,
@@ -123,7 +122,7 @@ export default function PanelMaestroPage() {
     });
   };
 
-  // Activa la licencia manteniendo la fecha de vencimiento vigente (o aplicando días del plan si ya venció)
+  // Habilita / cambia estado SIN sumar días ni modificar expires_at
   const handleCambiarEstado = (org: OrganizacionMaestro, estado: EstadoLicencia) => {
     startTransition(async () => {
       try {
@@ -132,7 +131,7 @@ export default function PanelMaestroPage() {
         await cambiarEstadoLicenciaMaestro({ identificador, pin }, org.id, estado);
         setMensaje(
           estado === "active"
-            ? `Licencia de "${org.nombre}" activada manteniendo su vencimiento según el plan adquirido.`
+            ? `Licencia de "${org.nombre}" habilitada sin sumar días.`
             : `Estado de "${org.nombre}" cambiado a ${estado}.`
         );
         const lista = await listarOrganizacionesMaestro({ identificador, pin });
@@ -143,24 +142,7 @@ export default function PanelMaestroPage() {
     });
   };
 
-  // Renueva un nuevo ciclo según el plan adquirido (billing_cycle_days)
-  const handleRenovarCiclo = (org: OrganizacionMaestro) => {
-    startTransition(async () => {
-      try {
-        setError("");
-        setMensaje("");
-        const res = await renovarCicloPlanMaestro({ identificador, pin }, org.id);
-        setMensaje(
-          `Nuevo ciclo aplicado a "${org.nombre}" (+${res.dias_aplicados} días según su plan).`
-        );
-        const lista = await listarOrganizacionesMaestro({ identificador, pin });
-        setOrganizaciones(lista);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Error renovando ciclo.");
-      }
-    });
-  };
-
+  // Guarda plan, cupos y días fijando el vencimiento exacto desde hoy (NO suma)
   const handleGuardarPlanYCupos = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editandoPlan) return;
@@ -176,9 +158,12 @@ export default function PanelMaestroPage() {
             max_sucursales: editandoPlan.max_sucursales,
             max_empleados: editandoPlan.max_empleados,
             billing_cycle_days: editandoPlan.billing_cycle_days,
+            recalcular_vencimiento: true,
           }
         );
-        setMensaje(`Plan y cupos de "${editandoPlan.nombre}" actualizados.`);
+        setMensaje(
+          `Plan de "${editandoPlan.nombre}" actualizado: vigencia fijada en ${editandoPlan.billing_cycle_days} días desde hoy.`
+        );
         setEditandoPlan(null);
         const lista = await listarOrganizacionesMaestro({ identificador, pin });
         setOrganizaciones(lista);
@@ -217,64 +202,67 @@ export default function PanelMaestroPage() {
     return (
       <main className="flex min-h-screen flex-col justify-between bg-slate-50 px-5 py-6">
         <header className="mx-auto flex w-full max-w-sm items-center justify-between border-b border-slate-200 pb-4">
-          <Link href="/panel" className="text-xs font-medium text-slate-600 hover:text-slate-900">
+          <Link href="/panel" className="text-xs font-medium text-teal-700 hover:text-teal-900">
             ← Volver al Panel
           </Link>
           <span className="text-xs font-semibold text-slate-400">Superadmin SaaS</span>
         </header>
 
         <section className="mx-auto my-auto w-full max-w-sm">
-          <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-            <div className="border-b border-slate-100 pb-4">
-              <h1 className="text-lg font-semibold text-slate-900">Panel Maestro de Licencias</h1>
-              <p className="mt-1 text-xs text-slate-500">
-                Ingresá tu usuario Superadmin global o PIN maestro para gestionar clientes, planes y branding.
-              </p>
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="h-1.5 w-full bg-teal-700" />
+            <div className="space-y-6 p-7">
+              <div className="border-b border-slate-100 pb-4">
+                <h1 className="text-lg font-semibold text-slate-900">Panel Maestro de Licencias</h1>
+                <p className="mt-1 text-xs text-slate-500">
+                  Ingresá tu usuario Superadmin global o PIN maestro para gestionar clientes, planes y branding.
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">Correo Superadmin</label>
+                  <input
+                    type="email"
+                    placeholder="Opcional si usás PIN maestro"
+                    value={identificador}
+                    onChange={(e) => setIdentificador(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-700">PIN de seguridad</label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    placeholder="••••"
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && cargarOrganizaciones()}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.35em] text-slate-900 focus:border-teal-700 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                onClick={cargarOrganizaciones}
+                disabled={isPending}
+                className="w-full rounded-xl bg-teal-700 py-3 text-sm font-semibold text-white shadow-sm hover:bg-teal-800 disabled:opacity-50"
+              >
+                {isPending ? "Verificando..." : "Acceder al Panel Maestro"}
+              </button>
+
+              {error && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-center text-xs font-medium text-rose-900">
+                  {error}
+                </div>
+              )}
             </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Correo Superadmin</label>
-                <input
-                  type="email"
-                  placeholder="Opcional si usás PIN maestro"
-                  value={identificador}
-                  onChange={(e) => setIdentificador(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">PIN de seguridad</label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  placeholder="••••"
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && cargarOrganizaciones()}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.35em] text-slate-900 focus:border-slate-900 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <button
-              onClick={cargarOrganizaciones}
-              disabled={isPending}
-              className="w-full rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white shadow-sm hover:bg-slate-800 disabled:opacity-50"
-            >
-              {isPending ? "Verificando..." : "Acceder al Panel Maestro"}
-            </button>
-
-            {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-center text-xs font-medium text-rose-900">
-                {error}
-              </div>
-            )}
           </div>
         </section>
 
         <footer className="mx-auto w-full max-w-sm text-center text-[11px] text-slate-400">
-          AccesoMóvil SaaS · Consola Central de Operador
+          Tote&apos;s · totesh.com · Consola Central de Operador
         </footer>
       </main>
     );
@@ -292,16 +280,17 @@ export default function PanelMaestroPage() {
 
   return (
     <main className="min-h-screen bg-slate-50">
+      <div className="h-1.5 w-full bg-teal-700" />
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-4 md:px-8">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-xs font-bold text-white">
               SaaS
             </div>
             <div>
               <h1 className="text-base font-semibold text-slate-900">Panel Maestro de Organizaciones</h1>
               <p className="text-xs text-slate-500">
-                Planes comerciales, activación de licencias, branding por empresa y mensajes personalizables
+                Habilitación de licencias, edición de días por plan y branding por empresa
               </p>
             </div>
           </div>
@@ -328,7 +317,7 @@ export default function PanelMaestroPage() {
             </button>
             <button
               onClick={() => setMostrarAlta((v) => !v)}
-              className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
             >
               {mostrarAlta ? "Cerrar Formulario" : "+ Nueva Empresa"}
             </button>
@@ -348,20 +337,20 @@ export default function PanelMaestroPage() {
           </div>
         )}
 
-        {/* Catálogo visible de los 3 planes comerciales */}
+        {/* Catálogo visible de planes */}
         {mostrarCatalogoPlanes && (
           <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {Object.values(CATALOGO_PLANES).map((plan) => (
               <div
                 key={plan.id}
                 className={`rounded-2xl border p-5 bg-white shadow-sm ${
-                  plan.destacado ? "border-slate-900 ring-1 ring-slate-900/10" : "border-slate-200"
+                  plan.destacado ? "border-teal-700 ring-1 ring-teal-700/15" : "border-slate-200"
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-slate-900">{plan.nombre}</h2>
                   {plan.destacado && (
-                    <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                    <span className="rounded-full bg-teal-700 px-2.5 py-0.5 text-[10px] font-semibold text-white">
                       Más elegido
                     </span>
                   )}
@@ -386,14 +375,13 @@ export default function PanelMaestroPage() {
           </section>
         )}
 
-        {/* Formulario de Alta de Organización */}
+        {/* Formulario de Alta */}
         {mostrarAlta && (
           <form
             onSubmit={handleCrearOrganizacion}
             className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
           >
             <h2 className="text-sm font-semibold text-slate-900">Alta de Nueva Empresa Cliente</h2>
-
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">Nombre comercial *</label>
@@ -408,7 +396,7 @@ export default function PanelMaestroPage() {
                       e.target.value
                         .toLowerCase()
                         .normalize("NFD")
-                        .replace(/[̀-ͯ]/g, "")
+                        .replace(/[\u0300-\u036f]/g, "")
                         .replace(/[^a-z0-9]+/g, "-")
                         .replace(/^-+|-+$/g, "")
                     );
@@ -525,7 +513,7 @@ export default function PanelMaestroPage() {
               <button
                 type="submit"
                 disabled={isPending}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
               >
                 {isPending ? "Guardando..." : "Crear Empresa y Activar"}
               </button>
@@ -533,15 +521,15 @@ export default function PanelMaestroPage() {
           </form>
         )}
 
-        {/* Edición de Plan, Cupos y Días de Ciclo */}
+        {/* Edición de Plan, Cupos y Días exactos */}
         {editandoPlan && (
           <form
             onSubmit={handleGuardarPlanYCupos}
-            className="space-y-4 rounded-2xl border border-slate-300 bg-white p-5 shadow-sm"
+            className="space-y-4 rounded-2xl border border-teal-300 bg-white p-5 shadow-sm"
           >
             <div className="flex items-center justify-between">
               <p className="text-xs font-semibold text-slate-900">
-                Plan y Cupos: {editandoPlan.nombre}
+                Editar Plan y Días: {editandoPlan.nombre}
               </p>
               <button
                 type="button"
@@ -604,7 +592,7 @@ export default function PanelMaestroPage() {
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">Días del ciclo del plan</label>
+                <label className="block text-[11px] text-slate-600 mb-1">Días exactos desde hoy</label>
                 <input
                   type="number"
                   min={1}
@@ -616,13 +604,16 @@ export default function PanelMaestroPage() {
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-500">
+                Al guardar, el vencimiento se fija exactamente en esa cantidad de días desde hoy (no suma sobre el anterior).
+              </p>
               <button
                 type="submit"
                 disabled={isPending}
-                className="rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white"
+                className="rounded-lg bg-teal-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
               >
-                Guardar Cambios de Plan
+                Guardar Plan y Días
               </button>
             </div>
           </form>
@@ -838,7 +829,7 @@ export default function PanelMaestroPage() {
               <button
                 type="submit"
                 disabled={isPending}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+                className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
               >
                 Guardar Configuración de Empresa
               </button>
@@ -862,7 +853,7 @@ export default function PanelMaestroPage() {
               onClick={() => setFiltro(key)}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                 filtro === key
-                  ? "bg-slate-900 text-white"
+                  ? "bg-teal-700 text-white"
                   : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
               }`}
             >
@@ -971,20 +962,12 @@ export default function PanelMaestroPage() {
                           <button
                             onClick={() => handleCambiarEstado(org, "active")}
                             disabled={isPending}
-                            className="rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-600"
-                            title="Activar manteniendo días restantes del plan"
+                            className="rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800"
+                            title="Habilitar empresa sin sumar días"
                           >
-                            Activar
+                            Habilitar
                           </button>
                         )}
-                        <button
-                          onClick={() => handleRenovarCiclo(org)}
-                          disabled={isPending}
-                          className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
-                          title={`Sumar nuevo ciclo de ${org.billing_cycle_days} días`}
-                        >
-                          Renovar (+{org.billing_cycle_days}d)
-                        </button>
                         {org.license_status !== "grace_period" && (
                           <button
                             onClick={() => handleCambiarEstado(org, "grace_period")}
@@ -1016,7 +999,7 @@ export default function PanelMaestroPage() {
                           }
                           className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
                         >
-                          Plan
+                          Editar Plan / Días
                         </button>
                         <button
                           onClick={() =>

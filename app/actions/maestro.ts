@@ -213,7 +213,7 @@ export async function crearOrganizacionMaestro(
 
 /**
  * Cambia el estado de la licencia ('active' | 'grace_period' | 'suspended')
- * y verifica que el cambio se haya persistido realmente en Supabase.
+ * sin sumar días ni modificar expires_at.
  */
 export async function cambiarEstadoLicenciaMaestro(
   credenciales: { identificador: string; pin: string },
@@ -227,29 +227,12 @@ export async function cambiarEstadoLicenciaMaestro(
     }
 
     const supabase = getSupabaseAdmin();
-    const { data: org, error: fetchErr } = await supabase
-      .from("organizaciones")
-      .select("id, expires_at, billing_cycle_days")
-      .eq("id", organizationId)
-      .maybeSingle();
-
-    if (fetchErr || !org) {
-      throw new Error("Organización no encontrada en la base de datos.");
-    }
-
-    const updatePayload: Record<string, unknown> = {
-      license_status: nuevoEstado,
-      updated_at: new Date().toISOString(),
-    };
-
-    if (nuevoEstado === "active" && new Date(org.expires_at).getTime() <= Date.now()) {
-      const diasPlan = Math.max(1, Number(org.billing_cycle_days) || 30);
-      updatePayload.expires_at = new Date(Date.now() + diasPlan * 86400 * 1000).toISOString();
-    }
-
     const { data: updated, error } = await supabase
       .from("organizaciones")
-      .update(updatePayload)
+      .update({
+        license_status: nuevoEstado,
+        updated_at: new Date().toISOString(),
+      })
       .eq("id", organizationId)
       .select("id, license_status, expires_at")
       .maybeSingle();
@@ -267,49 +250,10 @@ export async function cambiarEstadoLicenciaMaestro(
   }
 }
 
-export async function renovarCicloPlanMaestro(
-  credenciales: { identificador: string; pin: string },
-  organizationId: string,
-  diasCustom?: number
-) {
-  try {
-    await exigirSuperadminGlobal(credenciales);
-    const supabase = getSupabaseAdmin();
-
-    const { data: org, error } = await supabase
-      .from("organizaciones")
-      .select("id, expires_at, billing_cycle_days")
-      .eq("id", organizationId)
-      .maybeSingle();
-
-    if (error || !org) throw new Error("Organización no encontrada.");
-
-    const diasASumar = Math.max(1, Number(diasCustom) || Number(org.billing_cycle_days) || 30);
-    const nowMs = Date.now();
-    const currentExpMs = new Date(org.expires_at).getTime();
-    const baseMs = currentExpMs > nowMs ? currentExpMs : nowMs;
-    const nextExpiresAt = new Date(baseMs + diasASumar * 86400 * 1000).toISOString();
-
-    const { data: updated, error: updErr } = await supabase
-      .from("organizaciones")
-      .update({
-        expires_at: nextExpiresAt,
-        license_status: "active",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", organizationId)
-      .select("id, expires_at")
-      .maybeSingle();
-
-    if (updErr || !updated) {
-      throw new Error(normalizarErrorEs(updErr?.message, "No se pudo renovar el ciclo del plan."));
-    }
-    return { ok: true, expires_at: updated.expires_at, dias_aplicados: diasASumar };
-  } catch (error) {
-    throw new Error(normalizarErrorEs(error, "No se pudo renovar el ciclo del plan."));
-  }
-}
-
+/**
+ * Actualiza plan, cupos y días del ciclo.
+ * Si `recalcular_vencimiento` es true, fija `expires_at` exactamente a hoy + billing_cycle_days (NO suma).
+ */
 export async function actualizarPlanYCuposMaestro(
   credenciales: { identificador: string; pin: string },
   organizationId: string,
@@ -318,6 +262,7 @@ export async function actualizarPlanYCuposMaestro(
     max_sucursales: number;
     max_empleados: number;
     billing_cycle_days: number;
+    recalcular_vencimiento?: boolean;
   }
 ) {
   try {
@@ -347,19 +292,25 @@ export async function actualizarPlanYCuposMaestro(
       );
     }
 
+    const updatePayload: Record<string, unknown> = {
+      plan_id: datos.plan_id,
+      max_sucursales: cleanSuc,
+      max_empleados: cleanEmp,
+      billing_cycle_days: cleanDias,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (datos.recalcular_vencimiento) {
+      updatePayload.expires_at = new Date(Date.now() + cleanDias * 86400 * 1000).toISOString();
+    }
+
     const { error } = await supabase
       .from("organizaciones")
-      .update({
-        plan_id: datos.plan_id,
-        max_sucursales: cleanSuc,
-        max_empleados: cleanEmp,
-        billing_cycle_days: cleanDias,
-        updated_at: new Date().toISOString(),
-      })
+      .update(updatePayload)
       .eq("id", organizationId);
 
     if (error) throw new Error(normalizarErrorEs(error.message, "No se pudo actualizar el plan."));
-    return { ok: true };
+    return { ok: true, billing_cycle_days: cleanDias, expires_at: updatePayload.expires_at };
   } catch (error) {
     throw new Error(normalizarErrorEs(error, "No se pudo actualizar el plan y cupos."));
   }

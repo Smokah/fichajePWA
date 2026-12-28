@@ -4,6 +4,9 @@ export interface MarcaPendienteUniversal {
   tipo: "entrada" | "salida";
   origen: "qr_kiosco" | "contingencia";
   qrToken?: string;
+  biometriaVerificada?: boolean;
+  credentialId?: string;
+  assertion?: Record<string, unknown>;
   creadoAt: string;
 }
 

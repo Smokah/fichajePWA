@@ -5,6 +5,7 @@ import Link from "next/link";
 import { TarjetaAccesoPin } from "@/components/ui/TarjetaAccesoPin";
 import { TarjetaFichajeQr } from "@/components/colaborador/TarjetaFichajeQr";
 import { useErroresGlobales } from "@/hooks/useErroresGlobales";
+import { useBiometriaWebAuthn } from "@/hooks/useBiometriaWebAuthn";
 import {
   deduplicarCola,
   guardarColaUniversal,
@@ -43,6 +44,7 @@ export default function ColaboradorPage() {
   }, []);
 
   useErroresGlobales("colaborador", reportarError);
+  const { verificarHuella, validando: validandoHuella } = useBiometriaWebAuthn();
 
   const sincronizarCola = useCallback(async () => {
     const unificada = deduplicarCola([...leerColaUniversal(), ...leerColaLegacy()]);
@@ -153,7 +155,18 @@ export default function ColaboradorPage() {
     if (!perfil) return;
     setOcupado(true);
     const qrToken = new URLSearchParams(window.location.search).get("qr") || "";
+    let biometria: { ok: boolean; credentialId?: string; assertion?: Record<string, unknown>; mensaje?: string } = {
+      ok: false,
+    };
     try {
+      setTipoEstado("info");
+      setEstado("Solicitando huella / biometría del dispositivo...");
+      biometria = await verificarHuella(perfil.empleadoId, perfil.email);
+      if (!biometria.ok) {
+        reportarError(biometria.mensaje || "No se pudo validar la huella.");
+        return;
+      }
+
       const res = await fetch("/api/fichajes/registrar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -161,12 +174,17 @@ export default function ColaboradorPage() {
           empleadoId: perfil.empleadoId,
           tipo: sugerenciaTipo,
           qrToken,
+          biometria: {
+            verificada: true,
+            credentialId: biometria.credentialId,
+            assertion: biometria.assertion,
+          },
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || "Fallo al registrar marca.");
       setTipoEstado("ok");
-      setEstado(`Marca de ${sugerenciaTipo} registrada correctamente.`);
+      setEstado(`Huella verificada · Marca de ${sugerenciaTipo} registrada.`);
       setSugerenciaTipo((prev) => (prev === "entrada" ? "salida" : "entrada"));
     } catch (err) {
       const info = normalizarErrorApp(err, "fichaje_webauthn");
@@ -176,6 +194,9 @@ export default function ColaboradorPage() {
         tipo: sugerenciaTipo,
         origen: qrToken ? "qr_kiosco" : "contingencia",
         qrToken: qrToken || undefined,
+        biometriaVerificada: biometria.ok,
+        credentialId: biometria.credentialId,
+        assertion: biometria.assertion,
         creadoAt: new Date().toISOString(),
       };
       const actualizada = deduplicarCola([...leerColaUniversal(), pendiente]);
@@ -232,7 +253,7 @@ export default function ColaboradorPage() {
         pendientesOffline={cola.length}
         estadoMensaje={estado}
         tipoEstado={tipoEstado}
-        ocupado={ocupado}
+        ocupado={ocupado || validandoHuella}
         colorPrimario={perfil.colorPrimario || "#0f766e"}
         onFichar={registrarMarca}
         onSincronizar={sincronizarCola}

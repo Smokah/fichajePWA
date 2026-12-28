@@ -8,8 +8,10 @@ import { useErroresGlobales } from "@/hooks/useErroresGlobales";
 import { useHeartbeatKiosco } from "@/hooks/useHeartbeatKiosco";
 import { leerPoolOffline, tomarQrVigente } from "@/lib/kiosco/poolOffline";
 import { normalizarErrorApp } from "@/lib/errores";
-import { obtenerIdentidadKioscoPorClave } from "../actions/kiosco-brand";
-import { registrarHeartbeatKiosco } from "../actions/kiosk-heartbeat-telemetry";
+import {
+  obtenerIdentidadKioscoPorClave,
+  registrarHeartbeatKiosco,
+} from "../actions/kiosco-brand";
 
 const ROTACION_SEGUNDOS = 30;
 

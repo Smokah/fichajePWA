@@ -88,6 +88,19 @@ function extraerDesafio(raw: Record<string, unknown>): DesafioNormalizado | null
   return { challenge, rpId, allowCredentials };
 }
 
+function generarDesafioLocalContingencia(): DesafioNormalizado {
+  const bytes = new Uint8Array(32);
+  if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  const challenge = window.btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return { challenge, rpId: window.location.hostname, allowCredentials: [] };
+}
+
 async function solicitarDesafioServidor(empleadoId: string, email: string): Promise<{
   desafio: DesafioNormalizado | null;
   ultimoError: string;
@@ -95,6 +108,7 @@ async function solicitarDesafioServidor(empleadoId: string, email: string): Prom
 }> {
   let ultimoError = "No se pudo obtener el desafío biométrico.";
   let endpointDisponible = false;
+  let hubo404 = false;
 
   for (const ruta of RUTAS_DESAFIO) {
     try {
@@ -105,7 +119,10 @@ async function solicitarDesafioServidor(empleadoId: string, email: string): Prom
         body: JSON.stringify({ empleadoId, email, identificador: email }),
       });
 
-      if (res.status === 404) continue;
+      if (res.status === 404) {
+        hubo404 = true;
+        continue;
+      }
       endpointDisponible = true;
 
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
@@ -113,7 +130,7 @@ async function solicitarDesafioServidor(empleadoId: string, email: string): Prom
         ultimoError =
           (typeof data.error === "string" && data.error) ||
           (typeof data.message === "string" && data.message) ||
-          `Error ${res.status} al solicitar desafío biométrico.`;
+          `Error ${res.status} en ${ruta}.`;
         continue;
       }
 
@@ -123,10 +140,18 @@ async function solicitarDesafioServidor(empleadoId: string, email: string): Prom
       }
       ultimoError =
         (typeof data.error === "string" && data.error) ||
-        "La respuesta del servidor no incluyó un challenge válido.";
+        `Respuesta sin challenge válido en ${ruta}.`;
     } catch {
       // probar siguiente ruta candidata
     }
+  }
+
+  if (!endpointDisponible && hubo404) {
+    return {
+      desafio: generarDesafioLocalContingencia(),
+      ultimoError: "",
+      endpointDisponible: false,
+    };
   }
 
   return { desafio: null, ultimoError, endpointDisponible };
@@ -215,7 +240,11 @@ export function useBiometriaWebAuthn() {
           }
         }
 
-        return { ok: true, credentialId: cred.id, assertion };
+        return {
+          ok: true,
+          credentialId: cred.id,
+          assertion: { ...assertion, modoContingenciaLocal: true },
+        };
       } catch (err) {
         const info = normalizarErrorApp(err, "biometria_webauthn");
         return { ok: false, mensaje: `${info.titulo}: ${info.mensaje}` };

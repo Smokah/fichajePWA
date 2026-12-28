@@ -73,14 +73,14 @@ function extraerDesafio(raw: Record<string, unknown>): DesafioNormalizado | null
       : [];
 
   const allowCredentials: CredencialPermitida[] = rawCreds
-    .map((item) => {
+    .map((item): CredencialPermitida | null => {
       if (!item || typeof item !== "object") return null;
       const obj = item as Record<string, unknown>;
       const id = typeof obj.id === "string" ? obj.id : "";
       if (!id) return null;
-      const transports = Array.isArray(obj.transports)
-        ? (obj.transports.filter((t): t is AuthenticatorTransport => typeof t === "string") as AuthenticatorTransport[])
-        : ["internal" as AuthenticatorTransport];
+      const transports: AuthenticatorTransport[] = Array.isArray(obj.transports)
+        ? obj.transports.filter((t): t is AuthenticatorTransport => typeof t === "string")
+        : ["internal"];
       return { id, transports };
     })
     .filter((x): x is CredencialPermitida => x !== null);

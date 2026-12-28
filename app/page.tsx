@@ -2,10 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { TarjetaAccesoBiometrico } from "@/components/colaborador/TarjetaAccesoBiometrico";
+import { TarjetaAccesoPin } from "@/components/ui/TarjetaAccesoPin";
 import { TarjetaFichajeQr } from "@/components/colaborador/TarjetaFichajeQr";
 import { useErroresGlobales } from "@/hooks/useErroresGlobales";
-import { useBiometriaWebAuthn } from "@/hooks/useBiometriaWebAuthn";
 import {
   deduplicarCola,
   guardarColaUniversal,
@@ -44,8 +43,6 @@ export default function ColaboradorPage() {
   }, []);
 
   useErroresGlobales("colaborador", reportarError);
-  const { verificarHuella, soportaWebAuthn, validando: validandoHuella } = useBiometriaWebAuthn();
-  const [modoAcceso, setModoAcceso] = useState<"huella" | "pin">("huella");
 
   const sincronizarCola = useCallback(async () => {
     const unificada = deduplicarCola([...leerColaUniversal(), ...leerColaLegacy()]);
@@ -112,81 +109,38 @@ export default function ColaboradorPage() {
     return () => window.removeEventListener("online", onOnline);
   }, [sincronizarCola]);
 
-  const completarSesion = (data: Record<string, unknown>, idTexto: string) => {
-    const nuevoPerfil: PerfilColaborador = {
-      empleadoId: String(data.empleadoId),
-      nombre: String(data.nombre || idTexto),
-      email: idTexto,
-      empresaNombre: String(data.empresaNombre || "Tote's · totesh.com"),
-      colorPrimario: String(data.colorPrimario || "#0f766e"),
-    };
-    setPerfil(nuevoPerfil);
-    window.localStorage.setItem(STORAGE_PERFIL_KEY, JSON.stringify(nuevoPerfil));
-    guardarIdentidadCache({
-      nombre: nuevoPerfil.empresaNombre,
-      color_primario: nuevoPerfil.colorPrimario,
-    });
-    setEstado("");
-  };
-
-  const iniciarSesionHuella = async () => {
-    const idTexto = email.trim();
-    if (!idTexto) {
-      reportarError("Ingresá tu correo o legajo registrado.");
+  const iniciarSesion = async () => {
+    if (!email.trim()) {
+      reportarError("Ingresá tu correo electrónico registrado.");
       return;
     }
     setOcupado(true);
     try {
-      setEstado("Verificando huella del dispositivo...");
-      setTipoEstado("info");
-      const bio = await verificarHuella("", idTexto);
-      if (!bio.ok) {
-        reportarError(bio.mensaje || "No se pudo validar la huella.");
-        return;
-      }
-      const res = await fetch("/api/colaborador/sesion", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: idTexto,
-          metodo: "webauthn",
-          credentialId: bio.credentialId,
-          assertion: bio.assertion,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.empleadoId) {
-        throw new Error(data?.error || "No se pudo iniciar sesión con huella.");
-      }
-      completarSesion(data, idTexto);
-    } catch (err) {
-      const info = normalizarErrorApp(err, "login_huella");
-      reportarError(`${info.titulo}: ${info.mensaje}`);
-    } finally {
-      setOcupado(false);
-    }
-  };
-
-  const iniciarSesionPin = async () => {
-    const idTexto = email.trim();
-    if (!idTexto) {
-      reportarError("Ingresá tu correo o legajo registrado.");
-      return;
-    }
-    setOcupado(true);
-    try {
-      setEstado("Verificando PIN de contingencia...");
+      setEstado("Verificando cuenta de colaborador...");
       setTipoEstado("info");
       const res = await fetch("/api/colaborador/sesion", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: idTexto, pin: pin.trim(), metodo: "pin" }),
+        body: JSON.stringify({ email: email.trim(), pin: pin.trim() }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.empleadoId) {
         throw new Error(data?.error || "No se pudo iniciar sesión.");
       }
-      completarSesion(data, idTexto);
+      const nuevoPerfil: PerfilColaborador = {
+        empleadoId: String(data.empleadoId),
+        nombre: String(data.nombre || email.trim()),
+        email: email.trim(),
+        empresaNombre: data.empresaNombre || "Tote's · totesh.com",
+        colorPrimario: data.colorPrimario || "#0f766e",
+      };
+      setPerfil(nuevoPerfil);
+      window.localStorage.setItem(STORAGE_PERFIL_KEY, JSON.stringify(nuevoPerfil));
+      guardarIdentidadCache({
+        nombre: nuevoPerfil.empresaNombre,
+        color_primario: nuevoPerfil.colorPrimario,
+      });
+      setEstado("");
     } catch (err) {
       const info = normalizarErrorApp(err, "login_colaborador");
       reportarError(`${info.titulo}: ${info.mensaje}`);
@@ -199,18 +153,7 @@ export default function ColaboradorPage() {
     if (!perfil) return;
     setOcupado(true);
     const qrToken = new URLSearchParams(window.location.search).get("qr") || "";
-    let biometria: { ok: boolean; credentialId?: string; assertion?: Record<string, unknown>; mensaje?: string } = {
-      ok: false,
-    };
     try {
-      setTipoEstado("info");
-      setEstado("Solicitando huella / biometría del dispositivo...");
-      biometria = await verificarHuella(perfil.empleadoId, perfil.email);
-      if (!biometria.ok) {
-        reportarError(biometria.mensaje || "No se pudo validar la huella.");
-        return;
-      }
-
       const res = await fetch("/api/fichajes/registrar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -218,17 +161,12 @@ export default function ColaboradorPage() {
           empleadoId: perfil.empleadoId,
           tipo: sugerenciaTipo,
           qrToken,
-          biometria: {
-            verificada: true,
-            credentialId: biometria.credentialId,
-            assertion: biometria.assertion,
-          },
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || "Fallo al registrar marca.");
       setTipoEstado("ok");
-      setEstado(`Huella verificada · Marca de ${sugerenciaTipo} registrada.`);
+      setEstado(`Marca de ${sugerenciaTipo} registrada correctamente.`);
       setSugerenciaTipo((prev) => (prev === "entrada" ? "salida" : "entrada"));
     } catch (err) {
       const info = normalizarErrorApp(err, "fichaje_webauthn");
@@ -238,9 +176,6 @@ export default function ColaboradorPage() {
         tipo: sugerenciaTipo,
         origen: qrToken ? "qr_kiosco" : "contingencia",
         qrToken: qrToken || undefined,
-        biometriaVerificada: biometria.ok,
-        credentialId: biometria.credentialId,
-        assertion: biometria.assertion,
         creadoAt: new Date().toISOString(),
       };
       const actualizada = deduplicarCola([...leerColaUniversal(), pendiente]);
@@ -262,22 +197,21 @@ export default function ColaboradorPage() {
 
   if (!perfil) {
     return (
-      <TarjetaAccesoBiometrico
-        empresaNombre="Tote's · totesh.com"
-        colorPrimario="#0f766e"
-        identificador={email}
-        pin={pin}
-        modoAcceso={modoAcceso}
-        soportaHuella={soportaWebAuthn()}
-        cargando={ocupado || validandoHuella}
-        error={tipoEstado === "err" ? estado : ""}
+      <TarjetaAccesoPin
+        titulo="Fichaje de Colaborador"
+        descripcion="Ingresá tu correo laboral y PIN para vincular tu sesión y registrar entradas o salidas."
         enlaceVolverHref="/panel"
         enlaceVolverTexto="Panel Admin"
+        etiquetaCabecera="totesh.com · Colaborador"
+        identificador={email}
+        pin={pin}
         onCambiarIdentificador={setEmail}
         onCambiarPin={setPin}
-        onCambiarModo={setModoAcceso}
-        onIngresarHuella={iniciarSesionHuella}
-        onIngresarPin={iniciarSesionPin}
+        onEnviar={iniciarSesion}
+        cargando={ocupado}
+        error={tipoEstado === "err" ? estado : ""}
+        textoBoton="Continuar"
+        placeholderCorreo="nombre@empresa.com"
       />
     );
   }
@@ -298,7 +232,7 @@ export default function ColaboradorPage() {
         pendientesOffline={cola.length}
         estadoMensaje={estado}
         tipoEstado={tipoEstado}
-        ocupado={ocupado || validandoHuella}
+        ocupado={ocupado}
         colorPrimario={perfil.colorPrimario || "#0f766e"}
         onFichar={registrarMarca}
         onSincronizar={sincronizarCola}

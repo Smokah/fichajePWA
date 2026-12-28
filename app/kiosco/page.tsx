@@ -8,10 +8,8 @@ import { useErroresGlobales } from "@/hooks/useErroresGlobales";
 import { useHeartbeatKiosco } from "@/hooks/useHeartbeatKiosco";
 import { leerPoolOffline, tomarQrVigente } from "@/lib/kiosco/poolOffline";
 import { normalizarErrorApp } from "@/lib/errores";
-import {
-  obtenerIdentidadKioscoPorClave,
-  registrarHeartbeatKiosco,
-} from "../actions/kiosco-brand";
+import { obtenerIdentidadKioscoPorClave } from "../actions/kiosco-brand";
+import { registrarHeartbeatKiosco } from "../actions/kiosk-heartbeat-telemetry";
 
 const ROTACION_SEGUNDOS = 30;
 
@@ -48,7 +46,7 @@ export default function KioscoPage() {
     obtenerIdentidadKioscoPorClave(key)
       .then((id) => {
         if (!id) return;
-        setNombreEmpresa(id.branding?.nombre_fantasia || id.nombre || "Tote's · totesh.com");
+        setNombreEmpresa(id.branding?.nombre_fantasia || id.empresa_nombre || "Tote's · totesh.com");
         setSucursalNombre(id.sucursal_nombre || "Sucursal");
         if (id.branding?.color_primario) setColorPrimario(id.branding.color_primario);
       })

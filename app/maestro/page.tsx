@@ -272,11 +272,14 @@ export default function PanelMaestroPage() {
           <div className="flex items-center gap-3">
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-xs font-bold text-white">SaaS</div>
             <div>
               <h1 className="text-base font-semibold text-slate-900">Panel Maestro de Organizaciones</h1>
               <p className="text-xs text-slate-500">Habilitación de licencias, edición de días por plan y branding por empresa</p>
 =======
+=======
+>>>>>>> parent of d62d251 (Add files via upload)
 =======
 >>>>>>> parent of d62d251 (Add files via upload)
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">
@@ -318,9 +321,12 @@ export default function PanelMaestroPage() {
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
         {mostrarCatalogoPlanes && <CatalogoPlanesMaestro />}
 
 =======
+=======
+>>>>>>> parent of d62d251 (Add files via upload)
 =======
 >>>>>>> parent of d62d251 (Add files via upload)
         {/* Catálogo visible de los 3 planes comerciales */}
@@ -363,6 +369,9 @@ export default function PanelMaestroPage() {
 
         {/* Formulario de Alta de Organización */}
 <<<<<<< HEAD
+<<<<<<< HEAD
+>>>>>>> parent of d62d251 (Add files via upload)
+=======
 >>>>>>> parent of d62d251 (Add files via upload)
 =======
 >>>>>>> parent of d62d251 (Add files via upload)
@@ -387,6 +396,7 @@ export default function PanelMaestroPage() {
             <h2 className="text-sm font-semibold text-slate-900">Alta de Nueva Empresa Cliente</h2>
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <input required placeholder="Nombre comercial *" value={nombreOrg} onChange={(e) => { setNombreOrg(e.target.value); setSlugOrg(generarSlug(e.target.value)); }} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <input required placeholder="slug-empresa *" value={slugOrg} onChange={(e) => setSlugOrg(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
@@ -407,6 +417,8 @@ export default function PanelMaestroPage() {
               <input type="email" placeholder="Admin email (opc)" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
               <input placeholder="Admin PIN 4-8 dig (opc)" value={adminPin} onChange={(e) => setAdminPin(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs" />
 =======
+=======
+>>>>>>> parent of d62d251 (Add files via upload)
 =======
 >>>>>>> parent of d62d251 (Add files via upload)
 
@@ -483,6 +495,7 @@ export default function PanelMaestroPage() {
 
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
         {editandoPlan && (
           <form
             onSubmit={(e) => {
@@ -518,6 +531,8 @@ export default function PanelMaestroPage() {
               <p className="text-[11px] text-slate-500">Fija los días exactos desde hoy sin sumar al vencimiento previo.</p>
               <button type="submit" disabled={isPending} className="rounded-lg bg-teal-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-teal-800">Guardar Plan y Días</button>
 =======
+=======
+>>>>>>> parent of d62d251 (Add files via upload)
 =======
 >>>>>>> parent of d62d251 (Add files via upload)
         {/* Edición de Plan, Cupos y Días de Ciclo */}

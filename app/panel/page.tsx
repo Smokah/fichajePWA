@@ -89,7 +89,7 @@ export default function PanelAdministrativo() {
         setError("");
         const res = await obtenerDatosAdministrativos(
           { identificador, pin },
-          { fechaDesde: desde, fechaHasta: hasta, sucursalId: suc === "TODAS" ? undefined : suc }
+          { fechaDesde: desde, fechaHasta: hasta, sucursalId: suc === "TODAS" ? null : Number(suc) }
         );
         setSession(res.session);
         setOrganizacion(res.organizacion ?? null);
